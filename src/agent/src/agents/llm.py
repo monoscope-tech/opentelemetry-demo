@@ -59,10 +59,13 @@ class ChatLLM(ChatOpenAI):
         kwargs.setdefault("openai_api_base", os.getenv("LLM_BASE_URL"))
         kwargs.setdefault("model", model_name)
 
-        api_key = os.getenv("API_KEY")
+        # A newline kept from a secret file breaks the auth header, and the error quotes the key.
+        api_key = os.getenv("API_KEY", "").strip()
         if not api_key:
             api_key = "sk-dummy"
         kwargs.setdefault("api_key", api_key)
+        # The client's own retries would not be counted by the daily limit.
+        kwargs.setdefault("max_retries", 0)
 
         if max_tokens := os.getenv("LLM_MAX_OUTPUT_TOKENS"):
             kwargs.setdefault("max_tokens", int(max_tokens))

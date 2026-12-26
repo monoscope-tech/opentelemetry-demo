@@ -66,7 +66,7 @@ components:
 
   # agent, built from this fork for conversation ids and the daily cap on model calls. The key is
   # in the cluster only:
-  #   kubectl create secret generic agent-llm --from-file=api-key=/dev/stdin
+  #   printf %s "$KEY" | kubectl create secret generic agent-llm --from-file=api-key=/dev/stdin
   # AGENT_CHATS_PER_DAY on the load generator sets the pace; LLM_DAILY_CALL_LIMIT is the hard stop.
   agent:
     imageOverride:

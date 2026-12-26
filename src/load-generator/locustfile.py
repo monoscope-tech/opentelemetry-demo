@@ -271,10 +271,11 @@ if agent_chats_per_day:
             user = str(uuid.uuid4())
             session_id = str(uuid.uuid4())
             history = []
-            ctx = baggage.set_baggage("session.id", session_id)
+            ctx = baggage.set_baggage("session.id", session_id, context=Context())
             ctx = baggage.set_baggage("synthetic_request", "true", context=ctx)
+            context.attach(ctx)
             for message in random.choice(conversations):
-                with trace.get_tracer(__name__).start_as_current_span("user_ask_agent", context=ctx, attributes={"user.id": user}):
+                with trace.get_tracer(__name__).start_as_current_span("user_ask_agent", attributes={"user.id": user}):
                     response = self.client.post(
                         f"http://{agent_endpoint}:{agent_port}/prompt",
                         json={"message": message, "history": history, "session_id": session_id, "user_id": user},
