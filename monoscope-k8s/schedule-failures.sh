@@ -7,6 +7,11 @@
 #     --from-file=demo.flagd.json=/dev/stdin --dry-run=client -o yaml | kubectl apply -f -
 #   kubectl rollout restart deployment/flagd   # it copies the file once, when it starts
 #
+# The first time a flag is scheduled, also restart the services that read it. They cache a fixed
+# "off" for as long as they run, even across a flagd restart; scheduled answers are not cached:
+#
+#   kubectl rollout restart deployment/{ad,agent,cart,checkout,email,fraud-detection,frontend,load-generator,payment,product-catalog,recommendation,shipping}
+#
 # Re-run it when the chart version changes, so new flags are picked up. SHIFT moves the schedule
 # by that many seconds, which is how to see a later problem now.
 #
