@@ -9,6 +9,7 @@ const {
   ENV_PLATFORM,
   WEB_OTEL_SERVICE_NAME,
   PUBLIC_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+  PUBLIC_OTEL_EXPORTER_OTLP_LOGS_ENDPOINT,
   OTEL_COLLECTOR_HOST,
   MONOSCOPE_API_KEY,
   MONOSCOPE_OTLP_ENDPOINT,
@@ -35,11 +36,16 @@ export default class MyDocument extends Document<{ envString: string }> {
           ? `http://${OTEL_COLLECTOR_HOST}:4318/v1/traces`
           : PUBLIC_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
 
+      const otlpLogsEndpoint = isSyntheticRequest
+          ? `http://${OTEL_COLLECTOR_HOST}:4318/v1/logs`
+          : PUBLIC_OTEL_EXPORTER_OTLP_LOGS_ENDPOINT;
+
       const envString = `
         window.ENV = {
           NEXT_PUBLIC_PLATFORM: '${ENV_PLATFORM}',
           NEXT_PUBLIC_OTEL_SERVICE_NAME: '${WEB_OTEL_SERVICE_NAME}',
           NEXT_PUBLIC_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: '${otlpTracesEndpoint}',
+          NEXT_PUBLIC_OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: '${otlpLogsEndpoint}',
           IS_SYNTHETIC_REQUEST: '${isSyntheticRequest}',
           NEXT_PUBLIC_MONOSCOPE_API_KEY: '${MONOSCOPE_API_KEY ?? ''}',
           NEXT_PUBLIC_MONOSCOPE_OTLP_ENDPOINT: '${MONOSCOPE_OTLP_ENDPOINT ?? ''}',

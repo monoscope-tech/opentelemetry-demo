@@ -7,7 +7,28 @@ const { v4: uuidv4 } = require('uuid');
 
 const { OpenFeature } = require('@openfeature/server-sdk');
 const { FlagdProvider } = require('@openfeature/flagd-provider');
-const flagProvider = new FlagdProvider();
+const { OFREPProvider } = require('@openfeature/ofrep-provider');
+
+/** Create the feature flag provider selected by FLAGD_PROTOCOL (grpc or ofrep) */
+function newFeatureFlagProvider() {
+  const protocol = (process.env.FLAGD_PROTOCOL || 'grpc').trim().toLowerCase();
+  switch (protocol) {
+    case 'grpc':
+      return new FlagdProvider();
+    case 'ofrep': {
+      // The OFREP provider appends `/ofrep/v1/...` to baseUrl, so drop any trailing slash
+      const baseUrl = (process.env.OFREP_ENDPOINT || '').replace(/\/+$/, '');
+      if (!baseUrl) {
+        throw new Error('OFREP_ENDPOINT must be set when FLAGD_PROTOCOL is "ofrep"');
+      }
+      return new OFREPProvider({ baseUrl });
+    }
+    default:
+      throw new Error(`Unsupported FLAGD_PROTOCOL "${protocol}": expected "grpc" or "ofrep"`);
+  }
+}
+
+OpenFeature.setProvider(newFeatureFlagProvider());
 
 const logger = require('./logger');
 const tracer = trace.getTracer('payment');
@@ -35,9 +56,8 @@ module.exports.charge = async request => {
       span.setAttribute('user_agent.synthetic.type', 'test');
     }
 
-    await OpenFeature.setProviderAndWait(flagProvider);
-
     const numberVariant = await OpenFeature.getClient().getNumberValue("paymentFailure", 0);
+    const emitRawPii = await OpenFeature.getClient().getBooleanValue("emitRawPii", false);
 
     if (numberVariant > 0) {
       // n% chance to fail with demo.user_context.loyalty_level=gold
@@ -68,8 +88,10 @@ module.exports.charge = async request => {
       'demo.payment.card_type': cardType,
       'demo.payment.card_valid': valid,
       'demo.user_context.loyalty_level': loyalty_level,
-      'demo.payment.card_number': number,
-      'demo.payment.card_cvv': cvv
+      ...(emitRawPii && {
+        'demo.payment.card_number': number,
+        'demo.payment.card_cvv': cvv
+      })
     });
 
     if (!valid) {

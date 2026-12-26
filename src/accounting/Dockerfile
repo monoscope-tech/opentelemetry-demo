@@ -1,27 +1,39 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 
-FROM --platform=${BUILDPLATFORM} mcr.microsoft.com/dotnet/sdk:10.0.400@sha256:e1ffd2a92ae84c1291bc1b6887501f8af98e6331e7af6d4c8d37168c5e87a64c AS builder
-ARG TARGETARCH
-ARG BUILD_CONFIGURATION=Release
+FROM --platform=${BUILDPLATFORM} mcr.microsoft.com/dotnet/sdk:11.0.101@sha256:d50f6bd1a60bcc7a16eb0ea542e5663a7ddba5308a35f106c53e5c4465873831 AS restore
 WORKDIR /src
 COPY ["/src/accounting/", "Accounting/"]
-COPY ["/pb/demo.proto", "Accounting/src/protos/demo.proto"]
-RUN dotnet restore "./Accounting/Accounting.csproj" -r linux-$TARGETARCH
-WORKDIR "/src/Accounting"
+COPY ["/pb/", "/pb/"]
+RUN dotnet restore "./Accounting/Accounting.csproj" --locked-mode
+RUN dotnet restore "./Accounting/tests/Accounting.Tests.csproj" --locked-mode
 
-RUN dotnet build "./Accounting.csproj" -r linux-$TARGETARCH -c $BUILD_CONFIGURATION -o /app/build
+# -----------------------------------------------------------------------------
+
+FROM restore AS test
+WORKDIR "/src/Accounting"
+RUN dotnet test --project ./tests/Accounting.Tests.csproj --no-restore --configuration Release \
+  && touch /tmp/accounting-tests-passed
+
+# -----------------------------------------------------------------------------
+
+FROM restore AS builder
+ARG TARGETARCH
+ARG BUILD_CONFIGURATION=Release
+RUN dotnet build "./Accounting/Accounting.csproj" -r linux-$TARGETARCH -c $BUILD_CONFIGURATION --no-restore -o /app/build
 
 # -----------------------------------------------------------------------------
 
 FROM builder AS publish
+# BuildKit skips unused stages, so depend on the test marker to require tests before publishing.
+COPY --from=test /tmp/accounting-tests-passed /tmp/accounting-tests-passed
 ARG TARGETARCH
 ARG BUILD_CONFIGURATION=Release
-RUN dotnet publish "./Accounting.csproj" -r linux-$TARGETARCH -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=false
+RUN dotnet publish "./Accounting/Accounting.csproj" -r linux-$TARGETARCH -c $BUILD_CONFIGURATION --no-restore -o /app/publish /p:UseAppHost=false
 
 # -----------------------------------------------------------------------------
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.11@sha256:a4556ed033fa96f984bb7a8d348851cb2d36b1281dd2420070045f664fbb5f94
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.1@sha256:7307feb1b08419ff3d001b9f0280fbc090f5ec31f8de3caddac5b460e9e284a9
 USER app
 WORKDIR /app
 COPY --from=publish /app/publish .

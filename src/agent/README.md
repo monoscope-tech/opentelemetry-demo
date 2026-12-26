@@ -79,6 +79,10 @@ through Docker Compose, `.env`, `.env.override`, or the local shell environment.
 | `OTEL_EXPORTER_OTLP_INSECURE` | unset | Set to `true` in Compose for insecure local OTLP export. |
 | `OTEL_RESOURCE_ATTRIBUTES` | inherited | Additional OpenTelemetry resource attributes. |
 | `OTEL_SERVICE_NAME` | `AstronomyShopAgent` | Service name used in telemetry. |
+| `FLAGD_HOST` | `flagd` | Hostname of the flagd service. |
+| `FLAGD_PORT` | `8013` | Port for the flagd gRPC API. |
+| `FLAGD_PROTOCOL` | `grpc` | Feature flag provider protocol. Supported values: `grpc` and `ofrep`. |
+| `OFREP_ENDPOINT` | `http://${FLAGD_HOST}:${FLAGD_OFREP_PORT}` | Full OFREP base URL used when `FLAGD_PROTOCOL` is `ofrep` (for example `https://flagd.example.com/`). |
 
 > Do not commit real API keys. Prefer local overrides or secret management for `API_KEY`.
 > Note that VCR file is created using `LLM_MODEL` and is case sensitive.
@@ -133,7 +137,7 @@ When `MCP_ENABLED=True`, the service connects to:
 http://${MCP_ENDPOINT}:${MCP_PORT}/mcp
 ```
 
-Tools are loaded dynamically using `langchain_mcp_adapters.tools.load_mcp_tools`.
+Tools are loaded dynamically using `langchain.mcp.MCPAdapter`.
  In this mode, the built-in tools are not used.
 
 ## Observability
@@ -148,6 +152,9 @@ The `run_agent` method is decorated as a Traceloop workflow named:
 ```text
 astronomy_shop_agent_workflow
 ```
+
+The agent is created with the name `astronomy_shop_agent`, so the LangGraph
+`invoke_agent` span reports `gen_ai.agent.name=astronomy_shop_agent`.
 
 In Docker Compose, telemetry is sent to the local OpenTelemetry Collector and
  the service name is set to `agent`.
@@ -213,6 +220,21 @@ The `fixtures/vcr_cassettes` directory is used when `USE_VCR=True`. Cassette
 This mode is useful for deterministic development and tests that should not
 call the live LLM API.
 
+Cassettes contain chat completion requests only. Other HTTP traffic made while a
+cassette is active, such as tool calls and telemetry exports, is neither recorded
+nor replayed.
+
+Both cassettes have been updated with real looping interactions recorded
+with `aiRunawayAgent` enabled, and replay the looping behavior
+deterministically under `USE_VCR=True`.
+
+Each recorded chat completion includes a `usage` block, so token metrics
+(`gen_ai.client.token.usage`) and `gen_ai.usage.*` span attributes are emitted
+during replay. The values are synthetic: they were estimated with the
+`o200k_base` tokenizer from the recorded request messages, tool schemas and
+response content, not reported by the provider. Prompt tokens grow with each
+turn of a looping interaction.
+
 ## File Layout
 
 ```text
@@ -228,7 +250,6 @@ src/agent/
     `-- agents/
         |-- agents.py       # FastAPI app and LangChain agent orchestration
         |-- llm.py          # OpenAI-compatible LLM wrapper and VCR integration
-        |-- mcp_client.py   # MCP streamable HTTP client
         `--patch_vcr.py    # VCR helper integration
 ```
 

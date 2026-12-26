@@ -60,8 +60,8 @@ config:
     # their stdout here would double-count and add a trace-less duplicate.
     #
     # The excluded set == every service observed emitting OTLP logs (the OTel
-    # logger SDK / javaagent is wired up). Everything NOT listed (frontend,
-    # flagd, image-provider, astronomy-db, valkey, grafana, jaeger, prometheus,
+    # logger SDK / javaagent is wired up). Everything NOT listed (flagd,
+    # image-provider, astronomy-db, valkey, grafana, jaeger, prometheus,
     # opensearch, opamp-server, telemetry-docs, …) emits no OTLP logs, so
     # filelog stays its only log source — uninstrumented pod logs are preserved.
     #
@@ -89,6 +89,7 @@ config:
         - /var/log/pods/default_currency-*_*/*/*.log
         - /var/log/pods/default_email-*_*/*/*.log
         - /var/log/pods/default_fraud-detection-*_*/*/*.log
+        - /var/log/pods/default_frontend-*_*/*/*.log
         - /var/log/pods/default_frontend-proxy-*_*/*/*.log
         # kafka was excluded here but emits NO OTLP logs — the javaagent is
         # attached for traces and metrics only. Excluding it meant its stdout

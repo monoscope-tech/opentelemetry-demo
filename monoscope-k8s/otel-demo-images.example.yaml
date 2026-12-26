@@ -52,6 +52,10 @@ components:
       repository: ghcr.io/monoscope-tech/demo
       tag: REPLACE_WITH_GIT_SHA-load-generator
     envOverrides:
+      # The image is built from upstream main, which reads the full OFREP URL; chart 0.43.1 sets
+      # only the host and port, and the load generator exits without this.
+      - name: OFREP_ENDPOINT
+        value: http://flagd:8016
       - name: OTEL_RESOURCE_ATTRIBUTES_EXTRA
         value: service.criticality=low,vcs.repository.ref.revision=REPLACE_WITH_GIT_SHA
 

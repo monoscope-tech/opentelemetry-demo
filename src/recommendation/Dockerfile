@@ -2,29 +2,39 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
-FROM docker.io/library/python:3.14.7-alpine3.24@sha256:05b2b8b732ecd268fee8727a369f936f022d1321b59befd13c30ede22769dcdc AS build-venv
+FROM --platform=${BUILDPLATFORM} docker.io/library/eclipse-temurin:25.0.5.1_2-jdk@sha256:a3004be8af9de358fb952d3535a3c3475d16d32430b9dff29f91a6fb8f9c8677 AS base
+WORKDIR /usr/src/app/
 
-RUN apk update && \
-    apk add gcc g++ linux-headers
+COPY ./src/recommendation/gradlew* ./src/recommendation/settings.gradle* ./src/recommendation/build.gradle ./
+COPY ./src/recommendation/gradle ./gradle
 
-COPY ./src/recommendation/requirements.txt requirements.txt
+RUN chmod +x ./gradlew
+RUN ./gradlew --no-daemon downloadRepos
 
-RUN python -m venv venv && \
-    venv/bin/pip install --no-cache-dir --require-hashes -r requirements.txt
+COPY ./src/recommendation/src ./src
+COPY ./pb/ ./proto
 
-RUN venv/bin/opentelemetry-bootstrap -a install
+FROM base AS test
 
-FROM docker.io/library/python:3.14.7-alpine3.24@sha256:05b2b8b732ecd268fee8727a369f936f022d1321b59befd13c30ede22769dcdc
+RUN OTEL_TRACES_EXPORTER=none ./gradlew --no-daemon test -PprotoSourceDir=./proto \
+  && touch /tmp/recommendation-tests-passed
 
-COPY --from=build-venv /venv/ /venv/
+FROM base AS builder
 
-WORKDIR /app
+# BuildKit skips unused stages, so depend on the test marker to require tests before building the release.
+COPY --from=test /tmp/recommendation-tests-passed /tmp/recommendation-tests-passed
 
-COPY ./src/recommendation/demo_pb2_grpc.py demo_pb2_grpc.py
-COPY ./src/recommendation/demo_pb2.py demo_pb2.py
-COPY ./src/recommendation/logger.py logger.py
-COPY ./src/recommendation/metrics.py metrics.py
-COPY ./src/recommendation/recommendation_server.py recommendation_server.py
+RUN ./gradlew --no-daemon bootJar -PprotoSourceDir=./proto
 
+# -----------------------------------------------------------------------------
+
+FROM docker.io/library/eclipse-temurin:25.0.5.1_2-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
+
+WORKDIR /usr/src/app/
+
+COPY --from=builder /usr/src/app/build/libs/recommendation.jar ./recommendation.jar
+ENV JAVA_TOOL_OPTIONS="-Xmx300m -XX:+ExitOnOutOfMemoryError"
+
+ARG RECOMMENDATION_PORT=9001
 EXPOSE ${RECOMMENDATION_PORT}
-ENTRYPOINT [ "/venv/bin/opentelemetry-instrument", "/venv/bin/python", "recommendation_server.py" ]
+ENTRYPOINT [ "java", "-jar", "recommendation.jar" ]

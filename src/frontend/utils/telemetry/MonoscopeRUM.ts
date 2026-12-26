@@ -27,7 +27,7 @@ const SESSION_KEY = 'monoscope-session-id';
 const ACTIVITY_KEY = 'monoscope-last-activity';
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 
-let instance: unknown = null;
+let instance: { getSessionId(): string; setUser(u: Record<string, string>): void } | null = null;
 
 /**
  * The id every signal for this browser session must agree on.
@@ -37,15 +37,16 @@ let instance: unknown = null;
  * sessions list joins the two on that value. Deriving a second id anywhere
  * puts recordings in storage that the UI can never surface.
  *
- * This is deliberately synchronous. SessionIdProcessor stamps every span as it
+ * This is deliberately synchronous. The span and log processors stamp every record as it
  * starts, including spans created before the SDK's dynamic import resolves; if
  * this returned a placeholder until then, the first spans of every page load
  * would land on a different session from the recording.
  *
- * Rotation mirrors the SDK exactly (30 minutes idle, tab-scoped) so the two
- * never disagree about when a session ends.
+ * Once the SDK runs it decides when a session ends, so its id is the answer; it does not
+ * re-read sessionStorage, and rotating here too would split the session from its recording.
  */
 export function browserSessionId(): string {
+  if (instance) return instance.getSessionId();
   if (typeof window === 'undefined') return SessionGateway.getSession().userId;
   try {
     const stored = sessionStorage.getItem(SESSION_KEY);
@@ -67,16 +68,7 @@ export function browserSessionId(): string {
 /**
  * Monoscope RUM: browser traces, web vitals and rrweb session replay.
  *
- * The import is dynamic and browser-only for two independent reasons:
- *
- *  1. RUM is meaningless during SSR.
- *  2. `@monoscopetech/browser@0.11.6` **cannot be imported by Node at all**.
- *     It is published with `"type": "module"` but its `dist/index.js` uses
- *     extensionless relative imports (`import … from "./replay"`), which is
- *     invalid ESM — Node fails with ERR_MODULE_NOT_FOUND. A static import
- *     therefore breaks `next build` during page-data collection, not just at
- *     runtime. Once the package ships valid ESM this can become a normal
- *     top-level import.
+ * The import is dynamic because RUM is meaningless during SSR.
  *
  * Resolves to null when no API key is configured — the demo has to keep
  * working for anyone running it without a Monoscope project, and the SDK
@@ -97,6 +89,7 @@ export async function initMonoscope(): Promise<unknown> {
     exporterEndpoint: NEXT_PUBLIC_MONOSCOPE_OTLP_ENDPOINT || undefined,
     // Session replay uploads go to the app host, not the collector.
     replayEventsBaseUrl: NEXT_PUBLIC_MONOSCOPE_APP_URL || undefined,
+    tenant: DEMO_TENANT,
     // There is no on/off switch for replay in the SDK — it configures
     // unconditionally — so the sample rate is the only lever. Default to
     // recording everything: this is a demo whose point is having something to
@@ -108,15 +101,13 @@ export async function initMonoscope(): Promise<unknown> {
   const { userId } = SessionGateway.getSession();
   // The demo's only notion of a person is the uuid it keeps in localStorage,
   // so it is both the user id and the closest thing to a name we can offer.
-  (instance as { setUser: (u: Record<string, string>) => void }).setUser({
+  instance.setUser({
     id: userId,
     full_name: `Demo shopper ${userId.slice(0, 8)}`,
   });
 
-  // Tenant is deliberately NOT set here — see DEMO_TENANT.
-
   if (
-    (instance as { getSessionId?: () => string }).getSessionId?.() !== sessionId &&
+    instance.getSessionId() !== sessionId &&
     typeof console !== 'undefined'
   ) {
     // Loud on purpose: if this ever fires, replays are being written under an
@@ -128,20 +119,7 @@ export async function initMonoscope(): Promise<unknown> {
 }
 
 /**
- * The tenant the demo reports as.
- *
- * Stamped by SessionIdProcessor onto the demo's own browser spans rather than
- * handed to the SDK. That was originally a workaround — `@monoscopetech/browser@0.11.6`
- * had no tenant support at all, neither a `tenant` config option nor a `setTenant()`
- * method, though both existed in the monoscope-web source.
- *
- * **0.12.0 ships both**, so the workaround is no longer needed: this can move to
- * `setTenant(DEMO_TENANT)` with the attributes dropped from the span processor. Left
- * as-is for now only because it works and a frontend rebuild is the riskiest deploy in
- * this repo — do it alongside the next frontend change rather than on its own.
- *
- * The demo has no real tenancy; one stable tenant keeps the facet populated
- * and filterable without inventing customers that do not exist. Note tenant.*
- * is display/filter-only in Monoscope — it plays no part in session grouping.
+ * The demo has no real tenancy; one stable tenant keeps the facet populated and filterable
+ * without inventing customers that do not exist. tenant.* is display/filter-only in Monoscope.
  */
 export const DEMO_TENANT = { id: 'otel-demo', name: 'OpenTelemetry Demo' };
