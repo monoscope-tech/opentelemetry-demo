@@ -24,9 +24,8 @@ Locust's bind address inside the container.
   virtual users that drive a real headless Chromium session against the
   frontend. Each one keeps its browser process alive for its whole lifetime,
   so raising the ratio of these users increases memory usage.
-* `LOCUST_HTTP_USER_WEIGHT` / `LOCUST_BROWSER_USER_WEIGHT`: relative [Locust
-  weights](https://docs.locust.io/en/stable/writing-a-locustfile.html#weight-of-tasks)
-  for `WebsiteUser` (plain HTTP) vs `WebsiteBrowserUser` (real browser),
-  defaulting to `9` and `1`. Raise `LOCUST_BROWSER_USER_WEIGHT` for more
-  browser/frontend traffic, at the cost of more concurrent Chromium
-  processes.
+* `LOCUST_HTTP_USER_WEIGHT`: relative [Locust
+  weight](https://docs.locust.io/en/stable/writing-a-locustfile.html#weight-of-tasks)
+  of `WebsiteUser` (plain HTTP). This fork always runs exactly one
+  `WebsiteBrowserUser`, taken out of `LOCUST_USERS` before the weights apply,
+  so `LOCUST_BROWSER_USER_WEIGHT` has no effect here.
