@@ -10,6 +10,7 @@ import uuid
 import logging
 import math
 
+import gevent
 from locust import HttpUser, task, between
 from locust_plugins.users.playwright import PlaywrightUser, pw, PageWithRetry, event
 
@@ -127,6 +128,10 @@ agent_prompts = [
 ]
 agent_endpoint = os.environ.get("AGENT_ENDPOINT", "agent")
 agent_port = os.environ.get("AGENT_PORT", "8010")
+
+# Whole conversations need a live model: the recorded replies only cover agent_prompts. Setting
+# this replaces those single prompts, so the model is only ever called at this pace.
+agent_chats_per_day = int(os.environ.get("AGENT_CHATS_PER_DAY", "0"))
 
 class WebsiteUser(HttpUser):
     weight = int(os.environ.get("LOCUST_HTTP_USER_WEIGHT", "9"))
@@ -250,6 +255,38 @@ class WebsiteUser(HttpUser):
 
 
 browser_traffic_enabled = os.environ.get("LOCUST_BROWSER_TRAFFIC_ENABLED", "").lower() in ("true", "yes", "on")
+
+if agent_chats_per_day:
+    WebsiteUser.tasks = [t for t in WebsiteUser.tasks if t is not WebsiteUser.ask_agent]
+
+    with open('conversations.json') as conversations_file:
+        conversations = json.load(conversations_file)
+
+    class ShopAssistantUser(HttpUser):
+        fixed_count = 1
+        wait_time = between(0.5 * 86400 / agent_chats_per_day, 1.5 * 86400 / agent_chats_per_day)
+
+        @task
+        def chat(self):
+            user = str(uuid.uuid4())
+            session_id = str(uuid.uuid4())
+            history = []
+            ctx = baggage.set_baggage("session.id", session_id)
+            ctx = baggage.set_baggage("synthetic_request", "true", context=ctx)
+            for message in random.choice(conversations):
+                with trace.get_tracer(__name__).start_as_current_span("user_ask_agent", context=ctx, attributes={"user.id": user}):
+                    response = self.client.post(
+                        f"http://{agent_endpoint}:{agent_port}/prompt",
+                        json={"message": message, "history": history, "session_id": session_id, "user_id": user},
+                        timeout=120,
+                    )
+                    if not response.ok:
+                        logging.error(f"Shop assistant failed with HTTP {response.status_code}")
+                        return
+                    reply = response.json()["response"]["messages"][-1]["content"]
+                history += [{"role": "user", "content": message}, {"role": "assistant", "content": reply}]
+                gevent.sleep(random.uniform(5, 20))
+
 
 VIEWPORT = {"width": 1280, "height": 800}
 

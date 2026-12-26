@@ -42,9 +42,9 @@ class ChatAgentUI:
         if chatbot_requests_counter is not None:
             chatbot_requests_counter.add(1)
         try:
-            # session_id = request.session_hash or self.config.sessionId
+            session_id = request.session_hash or self.config.sessionId
             payload = {
-                # "session_id": session_id,
+                "session_id": session_id,
                 "message": message,
                 "history": history,
             }
