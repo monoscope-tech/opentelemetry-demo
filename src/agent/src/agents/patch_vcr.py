@@ -35,19 +35,31 @@ if use_vcr:
 
 
 def normalize_body(request):
+    # Workaround for https://github.com/open-telemetry/opentelemetry-demo/issues/4476:
+    # returning None keeps anything but chat requests out of the cassette.
+    encoding = "utf-8"
     try:
-        if request.body:
-            encoding = "utf-8"
-            if hasattr(request.body, "decode"):
-                data = json.loads(request.body.decode(encoding))
-            else:
-                data = json.loads(request.body)
-            request.body = json.dumps(data, sort_keys=True).encode(encoding)
-            request.headers = {}
-            request.uri = "https://vcr.local/"
-            request.method = "POST"
+        if hasattr(request.body, "decode"):
+            data = json.loads(request.body.decode(encoding))
+        else:
+            data = json.loads(request.body)
     except Exception:
-        pass
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("messages"), list):
+        return None
+
+    # Remove the 'name' field from assistant messages to ensure VCR replay
+    # compatibility regardless of whether create_agent(name=...) is used.
+    # The name parameter affects telemetry (gen_ai.agent.name) but should
+    # not affect the actual LLM request body content.
+    for msg in data.get("messages", []):
+        if msg.get("role") == "assistant" and "name" in msg:
+            del msg["name"]
+
+    request.body = json.dumps(data, sort_keys=True).encode(encoding)
+    request.headers = {}
+    request.uri = "https://vcr.local/"
+    request.method = "POST"
     return request
 
 
@@ -79,7 +91,6 @@ def clean_response(response):
             data["created"] = 0
         for key in [
             "system_fingerprint",
-            "usage",
             "prompt_filter_results",
             "service_tier",
         ]:
@@ -121,24 +132,14 @@ def _parse_body(request):
         return None
 
 
-def _unwrap_tool_content(content):
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = []
-        for block in content:
-            if isinstance(block, dict):
-                parts.append(str(block.get("text", block.get("content", ""))))
-            else:
-                parts.append(str(block))
-        return "".join(parts)
-    return _stringify(content)
-
-
 def _normalize_message(msg):
     if isinstance(msg, dict) and msg.get("role") == "tool":
+        # Tool results (e.g. get_recommendations) can be non-deterministic on
+        # the live backend, so their content is excluded from similarity
+        # scoring - only that a tool responded here is compared, not what it
+        # returned.
         normalized = dict(msg)
-        normalized["content"] = _unwrap_tool_content(msg.get("content"))
+        normalized["content"] = "<tool-result>"
         return normalized
     return msg
 

@@ -14,38 +14,26 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"sync"
+	"strings"
 	"syscall"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
-	"go.opentelemetry.io/otel/log/global"
-	semconv "go.opentelemetry.io/otel/semconv/v1.24.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/IBM/sarama"
 	"github.com/google/uuid"
 	otelhooks "github.com/open-feature/go-sdk-contrib/hooks/open-telemetry/pkg"
 	flagd "github.com/open-feature/go-sdk-contrib/providers/flagd/pkg"
+	"github.com/open-feature/go-sdk-contrib/providers/ofrep"
 	"github.com/open-feature/go-sdk/openfeature"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
-	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc/filters"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel"
 	otelcodes "go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
-	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
-
-	sdklog "go.opentelemetry.io/otel/sdk/log"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	sdkresource "go.opentelemetry.io/otel/sdk/resource"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.24.0"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -68,76 +56,11 @@ import (
 //go:generate openfeature generate -o flags --package-name flags go
 
 var (
-	logger            *slog.Logger
-	tracer            trace.Tracer
-	resource          *sdkresource.Resource
-	initResourcesOnce sync.Once
+	logger *slog.Logger
+	tracer trace.Tracer
 )
 
-func initResource() *sdkresource.Resource {
-	initResourcesOnce.Do(func() {
-		extraResources, _ := sdkresource.New(
-			context.Background(),
-			sdkresource.WithOS(),
-			sdkresource.WithProcess(),
-			sdkresource.WithContainer(),
-			sdkresource.WithHost(),
-		)
-		resource, _ = sdkresource.Merge(
-			sdkresource.Default(),
-			extraResources,
-		)
-	})
-	return resource
-}
-
-func initTracerProvider() *sdktrace.TracerProvider {
-	ctx := context.Background()
-
-	exporter, err := otlptracehttp.New(ctx)
-	if err != nil {
-		logger.Error(fmt.Sprintf("new otlp trace http exporter failed: %v", err))
-	}
-	tp := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exporter),
-		sdktrace.WithResource(initResource()),
-	)
-	otel.SetTracerProvider(tp)
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
-	return tp
-}
-
-func initMeterProvider() *sdkmetric.MeterProvider {
-	ctx := context.Background()
-
-	exporter, err := otlpmetrichttp.New(ctx)
-	if err != nil {
-		logger.Error(fmt.Sprintf("new otlp metric http exporter failed: %v", err))
-	}
-
-	mp := sdkmetric.NewMeterProvider(
-		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exporter)),
-		sdkmetric.WithResource(initResource()),
-	)
-	otel.SetMeterProvider(mp)
-	return mp
-}
-
-func initLoggerProvider() *sdklog.LoggerProvider {
-	ctx := context.Background()
-
-	logExporter, err := otlploghttp.New(ctx)
-	if err != nil {
-		return nil
-	}
-
-	loggerProvider := sdklog.NewLoggerProvider(
-		sdklog.WithProcessor(sdklog.NewBatchProcessor(logExporter)),
-	)
-	global.SetLoggerProvider(loggerProvider)
-
-	return loggerProvider
-}
+const emailRequestTimeout = time.Second
 
 type checkout struct {
 	productCatalogSvcAddr string
@@ -162,56 +85,28 @@ func main() {
 	var port string
 	mustMapEnv(&port, "CHECKOUT_PORT")
 
-	tp := initTracerProvider()
-	defer func() {
-		if err := tp.Shutdown(context.Background()); err != nil {
-			logger.Error(fmt.Sprintf("Error shutting down tracer provider: %v", err))
-		}
-	}()
-
-	mp := initMeterProvider()
-	defer func() {
-		if err := mp.Shutdown(context.Background()); err != nil {
-			logger.Error(fmt.Sprintf("Error shutting down meter provider: %v", err))
-		}
-	}()
-
-	lp := initLoggerProvider()
-	defer func() {
-		if err := lp.Shutdown(context.Background()); err != nil {
-			logger.Error(fmt.Sprintf("Error shutting down logger provider: %v", err))
-		}
-	}()
-
-	// this *must* be called after the logger provider is initialized
-	// otherwise the Sarama producer in kafka/producer.go will not be
-	// able to log properly
+	// otelc's log/slog instrumentation only adds trace_id/span_id to log output
+	// and does not export logs over OTLP, so the otelslog bridge is kept.
+	// https://github.com/open-telemetry/opentelemetry-go-compile-instrumentation/issues/1414
 	logger = otelslog.NewLogger("checkout")
 	slog.SetDefault(logger)
 
-	err := runtime.Start(runtime.WithMinimumReadMemStatsInterval(time.Second))
+	provider, err := newFeatureFlagProvider()
 	if err != nil {
-		logger.Error((err.Error()))
-	}
-
-	provider, err := flagd.NewProvider()
-	if err != nil {
-		logger.Error("Error creating flagd provider", slog.Any("error", err))
+		panic(fmt.Sprintf("failed to create feature flag provider: %v", err))
 	}
 
 	err = openfeature.SetProvider(provider)
 	if err != nil {
-		logger.Error("Failed to set flagd as the provider", slog.Any("error", err))
+		logger.Error("Failed to set feature flag provider", slog.Any("error", err))
 	}
 	defer openfeature.Shutdown()
 	openfeature.AddHooks(otelhooks.NewTracesHook())
 
-	tracer = tp.Tracer("checkout")
+	tracer = otel.Tracer("checkout")
 
 	svc := new(checkout)
-	svc.httpClient = &http.Client{
-		Transport: otelhttp.NewTransport(http.DefaultTransport),
-	}
+	svc.httpClient = &http.Client{}
 
 	mustMapEnv(&svc.shippingSvcAddr, "SHIPPING_ADDR")
 	c := mustCreateClient(svc.shippingSvcAddr)
@@ -246,10 +141,7 @@ func main() {
 	svc.kafkaBrokerSvcAddr = os.Getenv("KAFKA_ADDR")
 
 	if svc.kafkaBrokerSvcAddr != "" {
-		svc.KafkaProducerClient, err = kafka.CreateKafkaProducer([]string{svc.kafkaBrokerSvcAddr}, logger)
-		if err != nil {
-			logger.Error(err.Error())
-		}
+		svc.KafkaProducerClient = mustCreateKafkaProducer([]string{svc.kafkaBrokerSvcAddr}, logger)
 	}
 
 	logger.Info(fmt.Sprintf("service config: %+v", svc))
@@ -259,25 +151,19 @@ func main() {
 		logger.Error(err.Error())
 	}
 
-	srv := grpc.NewServer(
-		grpc.StatsHandler(otelgrpc.NewServerHandler(
-			otelgrpc.WithFilter(filters.Not(filters.HealthCheck())),
-		)),
-	)
+	srv := grpc.NewServer()
 	pb.RegisterCheckoutServiceServer(srv, svc)
 
 	healthcheck := health.NewServer()
 	healthpb.RegisterHealthServer(srv, healthcheck)
 	logger.Info(fmt.Sprintf("starting to listen on tcp: %q", lis.Addr().String()))
-	err = srv.Serve(lis)
-	logger.Error(err.Error())
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGKILL)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
 	go func() {
 		if err := srv.Serve(lis); err != nil {
-			logger.Error(err.Error())
+			logger.Error("Failed to serve gRPC server", slog.Any("error", err))
 		}
 	}()
 
@@ -304,14 +190,20 @@ func (cs *checkout) Watch(req *healthpb.HealthCheckRequest, ws healthpb.Health_W
 }
 
 func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (*pb.PlaceOrderResponse, error) {
+	start := time.Now()
 	span := trace.SpanFromContext(ctx)
 	span.SetAttributes(
 		attribute.String("user.id", req.UserId),
 		attribute.String("demo.user_context.selected_currency", req.UserCurrency),
-		attribute.String("user.email", req.GetEmail()),
-		attribute.String("demo.payment.card_number", req.GetCreditCard().GetCreditCardNumber()),
-		attribute.Int("demo.payment.card_cvv", int(req.GetCreditCard().GetCreditCardCvv())),
 	)
+
+	if flags.EmitRawPii.Value(ctx, openfeature.EvaluationContext{}) {
+		span.SetAttributes(
+			attribute.String("user.email", req.GetEmail()),
+			attribute.String("demo.payment.card_number", req.GetCreditCard().GetCreditCardNumber()),
+			attribute.Int("demo.payment.card_cvv", int(req.GetCreditCard().GetCreditCardCvv())),
+		)
+	}
 
 	if baggage.FromContext(ctx).Member("synthetic_request").Value() == "true" {
 		span.SetAttributes(attribute.String("user_agent.synthetic.type", "test"))
@@ -319,7 +211,7 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
 
 	logger.LogAttrs(
 		ctx,
-		slog.LevelInfo, "[PlaceOrder]",
+		slog.LevelInfo, "placing order",
 		slog.String("user_id", req.UserId),
 		slog.String("user_currency", req.UserCurrency),
 	)
@@ -333,11 +225,20 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
 
 	orderID, err := uuid.NewUUID()
 	if err != nil {
+		logger.ErrorContext(ctx, "failed to generate order uuid: "+err.Error(),
+			slog.Any("error", err),
+			slog.String("user.id", req.UserId),
+		)
 		return nil, status.Errorf(codes.Internal, "failed to generate order uuid")
 	}
 
 	prep, err := cs.prepareOrderItemsAndShippingQuoteFromCart(ctx, req.UserId, req.UserCurrency, req.Address)
 	if err != nil {
+		logger.ErrorContext(ctx, "failed to prepare order items and shipping quote: "+err.Error(),
+			slog.Any("error", err),
+			slog.String("user.id", req.UserId),
+			slog.String("user_currency", req.UserCurrency),
+		)
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 	span.AddEvent("prepared")
@@ -353,8 +254,20 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
 		total = money.Must(money.Sum(total, multPrice))
 	}
 
+	totalPriceFloat, _ := strconv.ParseFloat(fmt.Sprintf("%d.%02d", total.GetUnits(), total.GetNanos()/10000000), 64)
+
+	chargeStart := time.Now()
 	txID, err := cs.chargeCard(ctx, total, req.CreditCard)
+	chargeDurationMs := time.Since(chargeStart).Milliseconds()
 	if err != nil {
+		logger.ErrorContext(ctx, "failed to charge card: "+err.Error(),
+			slog.Any("error", err),
+			slog.String("user.id", req.UserId),
+			slog.String("demo.order.id", orderID.String()),
+			slog.Float64("demo.order.amount", totalPriceFloat),
+			slog.String("server.address", cs.paymentSvcAddr),
+			slog.Int("rpc.grpc.status_code", int(status.Code(err))),
+		)
 		return nil, status.Errorf(codes.Internal, "failed to charge card: %+v", err)
 	}
 
@@ -362,12 +275,20 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
 		trace.WithAttributes(attribute.String("demo.payment.transaction.id", txID)))
 	logger.LogAttrs(
 		ctx,
-		slog.LevelInfo, "payment went through",
-		slog.String("transaction_id", txID),
+		slog.LevelInfo, fmt.Sprintf("Payment charged: transaction %s in %d ms", txID, chargeDurationMs),
+		slog.String("demo.payment.transaction.id", txID),
+		slog.Float64("demo.order.amount", totalPriceFloat),
 	)
 
 	shippingTrackingID, err := cs.shipOrder(ctx, req.Address, prep.cartItems)
 	if err != nil {
+		logger.ErrorContext(ctx, "failed to ship order: "+err.Error(),
+			slog.Any("error", err),
+			slog.String("user.id", req.UserId),
+			slog.String("demo.order.id", orderID.String()),
+			slog.Float64("demo.order.amount", totalPriceFloat),
+			slog.String("server.address", cs.shippingSvcAddr),
+		)
 		return nil, status.Errorf(codes.Unavailable, "shipping error: %+v", err)
 	}
 	shippingTrackingAttribute := attribute.String("demo.shipping.tracking.id", shippingTrackingID)
@@ -384,8 +305,6 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
 	}
 
 	shippingCostFloat, _ := strconv.ParseFloat(fmt.Sprintf("%d.%02d", prep.shippingCostLocalized.GetUnits(), prep.shippingCostLocalized.GetNanos()/10000000), 64)
-	totalPriceFloat, _ := strconv.ParseFloat(fmt.Sprintf("%d.%02d", total.GetUnits(), total.GetNanos()/10000000), 64)
-
 	span.SetAttributes(
 		attribute.String("demo.order.id", orderID.String()),
 		attribute.Float64("demo.shipping.amount", shippingCostFloat),
@@ -395,23 +314,32 @@ func (cs *checkout) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (
 	)
 	logger.LogAttrs(
 		ctx,
-		slog.LevelInfo, "order placed",
+		slog.LevelInfo, fmt.Sprintf("Order placed: %s, %d distinct items, total %.2f %s in %d ms", orderID.String(), len(prep.orderItems), totalPriceFloat, req.UserCurrency, time.Since(start).Milliseconds()),
 		slog.String("demo.order.id", orderID.String()),
 		slog.Float64("demo.shipping.amount", shippingCostFloat),
 		slog.Float64("demo.order.amount", totalPriceFloat),
 		slog.Int("demo.order.items.count", len(prep.orderItems)),
 		slog.String("demo.shipping.tracking.id", shippingTrackingID),
+		slog.String("user.id", req.UserId),
 	)
 
 	if err := cs.sendOrderConfirmation(ctx, req.Email, orderResult); err != nil {
-		logger.Warn(fmt.Sprintf("failed to send order confirmation: %+v", err))
+		logger.WarnContext(ctx, "failed to send order confirmation: "+err.Error(),
+			slog.Any("error", err),
+			slog.String("demo.order.id", orderID.String()),
+		)
 	} else {
-		logger.Info("order confirmation email sent")
+		logger.InfoContext(ctx, fmt.Sprintf("Order confirmation email sent for order %s", orderID.String()),
+			slog.String("demo.order.id", orderID.String()),
+		)
 	}
 
 	// send to kafka only if kafka broker address is set
 	if cs.kafkaBrokerSvcAddr != "" {
-		logger.Info("sending to postProcessor")
+		logger.InfoContext(ctx, fmt.Sprintf("Publishing order %s to Kafka topic %s", orderID.String(), kafka.Topic),
+			slog.String("demo.order.id", orderID.String()),
+			slog.String("messaging.destination.name", kafka.Topic),
+		)
 		cs.sendToPostProcessor(ctx, orderResult)
 	}
 
@@ -465,10 +393,17 @@ func (cs *checkout) prepareOrderItemsAndShippingQuoteFromCart(ctx context.Contex
 	return out, nil
 }
 
+func mustCreateKafkaProducer(brokers []string, logger *slog.Logger) sarama.AsyncProducer {
+	producer, err := kafka.CreateKafkaProducer(brokers, logger)
+	if err != nil {
+		panic(fmt.Sprintf("failed to create kafka producer: %v", err))
+	}
+	return producer
+}
+
 func mustCreateClient(svcAddr string) *grpc.ClientConn {
 	c, err := grpc.NewClient(svcAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 	)
 	if err != nil {
 		logger.Error(fmt.Sprintf("could not connect to %s service, err: %+v", svcAddr, err))
@@ -498,7 +433,7 @@ func (cs *checkout) quoteShipping(ctx context.Context, address *pb.Address, item
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("failed POST to email service: expected 200, got %d", resp.StatusCode)
+		return nil, fmt.Errorf("failed POST to shipping service: expected 200, got %d", resp.StatusCode)
 	}
 
 	shippingQuoteBytes, err := io.ReadAll(resp.Body)
@@ -570,6 +505,7 @@ func (cs *checkout) chargeCard(ctx context.Context, amount *pb.Money, paymentInf
 	if flags.PaymentUnreachable.Value(ctx, openfeature.EvaluationContext{}) {
 		badAddress := "badAddress:50051"
 		c := mustCreateClient(badAddress)
+		defer c.Close()
 		paymentService = pb.NewPaymentServiceClient(c)
 	}
 
@@ -578,7 +514,7 @@ func (cs *checkout) chargeCard(ctx context.Context, amount *pb.Money, paymentInf
 		CreditCard: paymentInfo,
 	})
 	if err != nil {
-		return "", fmt.Errorf("could not charge the card: %+v", err)
+		return "", fmt.Errorf("could not charge the card: %w", err)
 	}
 	return paymentResp.GetTransactionId(), nil
 }
@@ -592,7 +528,10 @@ func (cs *checkout) sendOrderConfirmation(ctx context.Context, email string, ord
 		return fmt.Errorf("failed to marshal order to JSON: %+v", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", cs.emailSvcAddr+"/send_order_confirmation", bytes.NewBuffer(emailPayload))
+	emailCtx, cancel := context.WithTimeout(ctx, emailRequestTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(emailCtx, "POST", cs.emailSvcAddr+"/send_order_confirmation", bytes.NewBuffer(emailPayload))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %+v", err)
 	}
@@ -631,7 +570,7 @@ func (cs *checkout) shipOrder(ctx context.Context, address *pb.Address, items []
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("failed POST to email service: expected 200, got %d", resp.StatusCode)
+		return "", fmt.Errorf("failed POST to shipping service: expected 200, got %d", resp.StatusCode)
 	}
 
 	trackingRespBytes, err := io.ReadAll(resp.Body)
@@ -655,7 +594,11 @@ func (cs *checkout) shipOrder(ctx context.Context, address *pb.Address, items []
 func (cs *checkout) sendToPostProcessor(ctx context.Context, result *pb.OrderResult) {
 	message, err := proto.Marshal(result)
 	if err != nil {
-		logger.Error(fmt.Sprintf("Failed to marshal message to protobuf: %+v", err))
+		logger.ErrorContext(ctx, "failed to marshal order message to protobuf: "+err.Error(),
+			slog.Any("error", err),
+			slog.String("messaging.destination.name", kafka.Topic),
+			slog.String("demo.order.id", result.GetOrderId()),
+		)
 		return
 	}
 
@@ -679,21 +622,32 @@ func (cs *checkout) sendToPostProcessor(ctx context.Context, result *pb.OrderRes
 				attribute.Int("messaging.kafka.producer.duration_ms", int(time.Since(startTime).Milliseconds())),
 				attribute.KeyValue(semconv.MessagingKafkaMessageOffset(int(successMsg.Offset))),
 			)
-			logger.Info(fmt.Sprintf("Successful to write message. offset: %v, duration: %v", successMsg.Offset, time.Since(startTime)))
+			logger.InfoContext(ctx, fmt.Sprintf("Published order %s to Kafka topic %s in %d ms", result.GetOrderId(), kafka.Topic, time.Since(startTime).Milliseconds()),
+				slog.String("demo.order.id", result.GetOrderId()),
+				slog.String("messaging.destination.name", kafka.Topic),
+			)
 		case errMsg := <-cs.KafkaProducerClient.Errors():
 			span.SetAttributes(
 				attribute.Bool("messaging.kafka.producer.success", false),
 				attribute.Int("messaging.kafka.producer.duration_ms", int(time.Since(startTime).Milliseconds())),
 			)
 			span.SetStatus(otelcodes.Error, errMsg.Err.Error())
-			logger.Error(fmt.Sprintf("Failed to write message: %v", errMsg.Err))
+			logger.ErrorContext(ctx, "failed to write message to kafka: "+errMsg.Err.Error(),
+				slog.Any("error", errMsg.Err),
+				slog.String("messaging.destination.name", kafka.Topic),
+				slog.String("demo.order.id", result.GetOrderId()),
+			)
 		case <-ctx.Done():
 			span.SetAttributes(
 				attribute.Bool("messaging.kafka.producer.success", false),
 				attribute.Int("messaging.kafka.producer.duration_ms", int(time.Since(startTime).Milliseconds())),
 			)
 			span.SetStatus(otelcodes.Error, "Context cancelled: "+ctx.Err().Error())
-			logger.Warn(fmt.Sprintf("Context canceled before success message received: %v", ctx.Err()))
+			logger.WarnContext(ctx, "context canceled before kafka success message received: "+ctx.Err().Error(),
+				slog.Any("error", ctx.Err()),
+				slog.String("messaging.destination.name", kafka.Topic),
+				slog.String("demo.order.id", result.GetOrderId()),
+			)
 		}
 	case <-ctx.Done():
 		span.SetAttributes(
@@ -701,20 +655,27 @@ func (cs *checkout) sendToPostProcessor(ctx context.Context, result *pb.OrderRes
 			attribute.Int("messaging.kafka.producer.duration_ms", int(time.Since(startTime).Milliseconds())),
 		)
 		span.SetStatus(otelcodes.Error, "Failed to send: "+ctx.Err().Error())
-		logger.Error(fmt.Sprintf("Failed to send message to Kafka within context deadline: %v", ctx.Err()))
+		logger.ErrorContext(ctx, "failed to send message to kafka within context deadline: "+ctx.Err().Error(),
+			slog.Any("error", ctx.Err()),
+			slog.String("messaging.destination.name", kafka.Topic),
+			slog.String("demo.order.id", result.GetOrderId()),
+		)
 		return
 	}
 
 	ffValue := flags.KafkaQueueProblems.Value(ctx, openfeature.EvaluationContext{})
 	if ffValue > 0 {
-		logger.Info("Warning: FeatureFlag 'kafkaQueueProblems' is activated, overloading queue now.")
 		for range ffValue {
 			go func(msg sarama.ProducerMessage) {
 				cs.KafkaProducerClient.Input() <- &msg
 				<-cs.KafkaProducerClient.Successes()
 			}(msg)
 		}
-		logger.Info(fmt.Sprintf("Done with #%d messages for overload simulation.", ffValue))
+		logger.WarnContext(ctx, "Started goroutines to send extra Kafka messages for overload simulation",
+			slog.String("messaging.destination.name", kafka.Topic),
+			slog.String("demo.order.id", result.GetOrderId()),
+			slog.Int64("demo.kafka.producer.simulated_messages", ffValue),
+		)
 	}
 }
 
@@ -742,4 +703,20 @@ func createProducerSpan(ctx context.Context, msg *sarama.ProducerMessage) trace.
 	}
 
 	return span
+}
+
+func newFeatureFlagProvider() (openfeature.FeatureProvider, error) {
+	protocol := strings.ToLower(strings.TrimSpace(os.Getenv("FLAGD_PROTOCOL")))
+	switch protocol {
+	case "", "grpc":
+		return flagd.NewProvider()
+	case "ofrep":
+		endpoint := os.Getenv("OFREP_ENDPOINT")
+		if endpoint == "" {
+			return nil, fmt.Errorf("OFREP_ENDPOINT must be set when FLAGD_PROTOCOL is \"ofrep\"")
+		}
+		return ofrep.NewProvider(endpoint), nil
+	default:
+		return nil, fmt.Errorf("unsupported FLAGD_PROTOCOL %q: expected \"grpc\" or \"ofrep\"", protocol)
+	}
 }
