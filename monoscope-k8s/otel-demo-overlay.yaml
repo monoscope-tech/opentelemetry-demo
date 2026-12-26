@@ -56,6 +56,15 @@ components:
         configMap:
           name: flagd-scheduled
 
+  # Since 3.2.0 this JVM (180Mi heap plus the agent) grows past the chart's 300Mi in about half an
+  # hour and is OOM-killed.
+  fraud-detection:
+    resources:
+      requests:
+        memory: 300Mi
+      limits:
+        memory: 512Mi
+
   # NOTE: the fork-built images (frontend with the Monoscope browser SDK, and
   # the load generator) are NOT configured here. Their repository/tag and the
   # RUM API key live in `monoscope-k8s/otel-demo-images.yaml`, which is
