@@ -13,9 +13,11 @@ from fastapi import FastAPI, HTTPException
 from langchain.agents import create_agent
 from langchain.tools import tool
 from langchain.mcp import MCPAdapter
+from opentelemetry import trace
+from opentelemetry.semconv._incubating.attributes.user_attributes import USER_ID
 from pydantic import BaseModel
 from src.agents.feature_flags import get_int_feature_flag
-from src.agents.llm import ChatLLM
+from src.agents.llm import ChatLLM, DailyLimitReached
 from src.agents.tools import (
     add_to_cart,
     checkout,
@@ -28,12 +30,14 @@ from src.agents.tools import (
     get_supported_currencies,
     list_products,
 )
-from traceloop.sdk.decorators import workflow
+from traceloop.sdk.decorators import conversation, workflow
 
 
 class ChatRequest(BaseModel):
     message: str
     history: List[Dict] | None = None
+    session_id: str | None = None
+    user_id: str | None = None
 
 
 class Agent:
@@ -57,7 +61,10 @@ class Agent:
             yield
 
     async def handle_prompt(self, request: ChatRequest):
-        return await self.run_agent(request.message, request.history)
+        run = self.run_agent
+        if request.session_id:
+            run = conversation(request.session_id)(run)
+        return await run(request.message, request.history, request.user_id)
 
     async def get_tool_list(self):
         mcp_enabled = os.getenv("MCP_ENABLED", "False") == "True"
@@ -79,10 +86,13 @@ class Agent:
             return [tool(t) for t in tool_list]
 
     @workflow(name="astronomy_shop_agent_workflow")
-    async def run_agent(self, input_prompt, history: List[Dict] | None = None):
+    async def run_agent(self, input_prompt, history: List[Dict] | None = None, user_id: str | None = None):
         model = ChatLLM()
         tools = await self.get_tool_list()
         system_prompt = "You are a helpful assistant. Be concise and accurate."
+        if user_id:
+            system_prompt += f" The shopper's user id is {user_id}."
+            trace.get_current_span().set_attribute(USER_ID, user_id)
         runaway_iterations = get_int_feature_flag("aiRunawayAgent")
         if runaway_iterations:
             system_prompt += (
@@ -104,6 +114,8 @@ class Agent:
                 config={"recursion_limit": self.agentRecursionLimit},
             )
             return {"response": result}
+        except DailyLimitReached as e:
+            raise HTTPException(status_code=429, detail=str(e)) from e
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e)) from e
 

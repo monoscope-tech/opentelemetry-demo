@@ -30,7 +30,9 @@ Request body:
 ```json
 {
   "message": "List available products",
-  "history": []
+  "history": [],
+  "session_id": "groups the turns of one conversation (optional)",
+  "user_id": "the shopper whose cart the tools use (optional)"
 }
 ```
 
@@ -71,6 +73,8 @@ through Docker Compose, `.env`, `.env.override`, or the local shell environment.
 | `LLM_MODEL` | `default` | Model name passed to the LLM client. |
 | `API_KEY` | unset | API key for the configured LLM provider. |
 | `LLM_TLS_VERIFY` | `True` | Enables TLS certificate verification for LLM HTTP calls. Set to `False` only for trusted development environments. |
+| `LLM_DAILY_CALL_LIMIT` | `0` | Most live model calls per UTC day; further prompts get HTTP 429. `0` means no limit. Counted in memory, so a restart starts again. |
+| `LLM_MAX_OUTPUT_TOKENS` | unset | Longest reply the model may write. |
 | `USE_VCR` | `False` | Enables replay/recording through VCR cassettes for LLM requests. |
 | `MCP_ENABLED` | `False` | Enables tool loading from the MCP service when set to `True`. |
 | `MCP_ENDPOINT` | `0.0.0.0` in code, `mcp` in Compose | Hostname for the MCP service. |

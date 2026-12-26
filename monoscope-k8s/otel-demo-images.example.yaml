@@ -56,6 +56,38 @@ components:
       # only the host and port, and the load generator exits without this.
       - name: OFREP_ENDPOINT
         value: http://flagd:8016
+      - name: AGENT_CHATS_PER_DAY
+        value: "100"
+      # Five shoppers over HTTP, one in a browser, one chatting with the agent.
+      - name: LOCUST_USERS
+        value: "7"
+      - name: OTEL_RESOURCE_ATTRIBUTES_EXTRA
+        value: service.criticality=low,vcs.repository.ref.revision=REPLACE_WITH_GIT_SHA
+
+  # agent, built from this fork for conversation ids and the daily cap on model calls. The key is
+  # in the cluster only:
+  #   printf %s "$KEY" | kubectl create secret generic agent-llm --from-file=api-key=/dev/stdin
+  # AGENT_CHATS_PER_DAY on the load generator sets the pace; LLM_DAILY_CALL_LIMIT is the hard stop.
+  agent:
+    imageOverride:
+      repository: ghcr.io/monoscope-tech/demo
+      tag: REPLACE_WITH_GIT_SHA-agent
+    envOverrides:
+      - name: USE_VCR
+        value: "False"
+      - name: LLM_BASE_URL
+        value: https://api.openai.com/v1
+      - name: LLM_MODEL
+        value: gpt-5.4-nano
+      - name: LLM_DAILY_CALL_LIMIT
+        value: "1000"
+      - name: LLM_MAX_OUTPUT_TOKENS
+        value: "600"
+      - name: API_KEY
+        valueFrom:
+          secretKeyRef:
+            name: agent-llm
+            key: api-key
       - name: OTEL_RESOURCE_ATTRIBUTES_EXTRA
         value: service.criticality=low,vcs.repository.ref.revision=REPLACE_WITH_GIT_SHA
 

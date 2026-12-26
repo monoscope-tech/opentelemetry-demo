@@ -24,6 +24,10 @@ Locust's bind address inside the container.
   virtual users that drive a real headless Chromium session against the
   frontend. Each one keeps its browser process alive for its whole lifetime,
   so raising the ratio of these users increases memory usage.
+* `AGENT_CHATS_PER_DAY`: when above `0`, one `ShopAssistantUser` plays the
+  multi-turn chats in `conversations.json` against the agent at this pace, in
+  place of the single prompts. They need a live model, so leave it at `0` with
+  recorded replies.
 * `LOCUST_HTTP_USER_WEIGHT`: relative [Locust
   weight](https://docs.locust.io/en/stable/writing-a-locustfile.html#weight-of-tasks)
   of `WebsiteUser` (plain HTTP). This fork always runs exactly one

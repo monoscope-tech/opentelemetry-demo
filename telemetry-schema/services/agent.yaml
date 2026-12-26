@@ -10,3 +10,5 @@ attribute_groups:
     attributes:
       - ref: gen_ai.tool.name
       - ref: gen_ai.agent.name
+      - ref: gen_ai.conversation.id
+      - ref: user.id

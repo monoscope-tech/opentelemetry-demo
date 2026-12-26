@@ -40,8 +40,7 @@ prometheus:
       limits:
         memory: 1536Mi
 
-# `agent` answers from its recorded replies (USE_VCR, the chart default), so it needs no model key.
-# The load generator talks to it directly. `mcp` stays off because the agent calls its tools
+# The load generator talks to `agent` directly. `mcp` stays off because the agent calls its tools
 # itself unless MCP_ENABLED is set, and `chatbot` is a UI nobody in the cluster opens.
 components:
   chatbot:
