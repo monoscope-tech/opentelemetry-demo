@@ -1,5 +1,9 @@
 # OpenTelemetry Demo fork — factual reference
 
+> Written against upstream 3.0.0. Since the 3.2.0 sync, the load generator is Locust with
+> Playwright again (`locustfile.py`, no k6), the browser uses upstream's OpenTelemetry browser SDK,
+> and `BrowserSession.ts` and `Shopper.ts` replace `SessionIdProcessor.ts`.
+
 Pinned to `/Users/tonyalaribe/Projects/opentelemetry-demo` @ **`6d1adfc8`**, working tree clean.
 
 ## 0. IMPORTANT — the repo changed during this research

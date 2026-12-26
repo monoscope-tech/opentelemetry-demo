@@ -429,6 +429,9 @@ build-react-native-android:
 #   MONOSCOPE_API_KEY=xxx make k8s-apply-monoscope
 
 K8S_NAMESPACE ?= default
+# Pinned: chart 0.183.0 renames receivers to names the image pinned in values-agent.yaml does not
+# know, and the collectors would not start.
+MONOSCOPE_COLLECTOR_CHART_VERSION ?= 0.153.0
 
 .PHONY: k8s-apply-monoscope
 k8s-apply-monoscope:
@@ -445,9 +448,11 @@ endif
 	  --dry-run=client -o yaml | kubectl apply -f -
 	@echo "→ Installing/upgrading agent (DaemonSet)"
 	helm upgrade --install monoscope-agent open-telemetry/opentelemetry-collector \
+	  --version $(MONOSCOPE_COLLECTOR_CHART_VERSION) \
 	  --namespace $(K8S_NAMESPACE) --values monoscope-k8s/values-agent.yaml
 	@echo "→ Installing/upgrading cluster collector (Deployment)"
 	helm upgrade --install monoscope-cluster open-telemetry/opentelemetry-collector \
+	  --version $(MONOSCOPE_COLLECTOR_CHART_VERSION) \
 	  --namespace $(K8S_NAMESPACE) --values monoscope-k8s/values-cluster.yaml
 	@echo ""
 	@echo "Monoscope collectors deployed. Verify with:"
@@ -472,6 +477,7 @@ k8s-apply-otel-demo-overlay:
 	@echo "Note: --reset-values clears any stale monoscope-related values"
 	@echo "from prior overlay revisions; the chart's vanilla defaults plus"
 	@echo "monoscope-k8s/otel-demo-overlay.yaml become the new state."
-	helm upgrade otel-demo open-telemetry/opentelemetry-demo \
+	helm upgrade otel-demo open-telemetry/opentelemetry-demo --version 0.43.1 \
 	  --namespace $(K8S_NAMESPACE) --reset-values \
-	  --values monoscope-k8s/otel-demo-overlay.yaml
+	  --values monoscope-k8s/otel-demo-overlay.yaml \
+	  --values monoscope-k8s/otel-demo-images.yaml
