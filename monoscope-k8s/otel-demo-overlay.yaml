@@ -49,6 +49,14 @@ components:
   mcp:
     enabled: false
 
+  # Failures on a clock. Create this ConfigMap with schedule-failures.sh before applying: flagd
+  # cannot start without it.
+  flagd:
+    additionalVolumes:
+      - name: config-ro
+        configMap:
+          name: flagd-scheduled
+
   # NOTE: the fork-built images (frontend with the Monoscope browser SDK, and
   # the load generator) are NOT configured here. Their repository/tag and the
   # RUM API key live in `monoscope-k8s/otel-demo-images.yaml`, which is
