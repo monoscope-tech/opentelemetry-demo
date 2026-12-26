@@ -10,9 +10,10 @@
 # Re-run it when the chart version changes, so new flags are picked up. SHIFT moves the schedule
 # by that many seconds, which is how to see a later problem now.
 #
-# Left out on purpose: flags that restart pods or load a whole node (emailMemoryLeak, adHighCpu,
-# failedReadinessProbe, valkeyMemoryPressure, ...), leak data (emitRawPii) or spend model calls
-# (aiRunawayAgent).
+# Left out on purpose: flags whose damage outlives them or loads a whole node (emailMemoryLeak and
+# recommendationCacheFailure run out of memory, kafkaQueueProblems also sends 1000 extra messages per
+# order, adHighCpu, failedReadinessProbe, valkeyMemoryPressure, ...), leak data (emitRawPii) or spend
+# model calls (aiRunawayAgent).
 set -euo pipefail
 jq --argjson shift "${SHIFT:-0}" '
   [ ["paymentFailure", "25%"],
@@ -20,11 +21,9 @@ jq --argjson shift "${SHIFT:-0}" '
     ["productCatalogFailure", "on", {"==": [{"var": "product_id"}, "OLJCESPC7Z"]}],
     ["intlShippingSlowdown", "5sec"],
     ["aiSlowResponse", "10sec"],
-    ["cartFailure", "10%"],
+    ["cartFailure", "50%"],
     ["productCatalogLockContention", "on"],
-    ["adFailure", "on"],
-    ["kafkaQueueProblems", "1sec"],
-    ["recommendationCacheFailure", "on"]
+    ["adFailure", "on"]
   ] as $problems
   | 7200 as $every | 1500 as $lasts
   | {"%": [{"+": [{"var": "$flagd.timestamp"}, $shift]}, ($problems | length) * $every]} as $clock
