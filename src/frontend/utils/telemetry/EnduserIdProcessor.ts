@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Span, SpanProcessor } from "@opentelemetry/sdk-trace";
-import SessionGateway from "../../gateways/Session.gateway";
-import { AttributeNames } from "../enums/AttributeNames";
-
-const { userId } = SessionGateway.getSession();
+import { shopperAttributes } from "./Shopper";
 
 export class EnduserIdProcessor implements SpanProcessor {
     forceFlush(): Promise<void> {
@@ -13,7 +10,7 @@ export class EnduserIdProcessor implements SpanProcessor {
     }
 
     onStart(span: Span): void {
-        span.setAttribute(AttributeNames.ENDUSER_ID, userId);
+        span.setAttributes(shopperAttributes);
     }
 
     onEnd(): void {}

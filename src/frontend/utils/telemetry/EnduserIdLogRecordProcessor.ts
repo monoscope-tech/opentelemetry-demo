@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { LogRecordProcessor, ReadWriteLogRecord } from "@opentelemetry/sdk-logs";
-import SessionGateway from "../../gateways/Session.gateway";
-import { AttributeNames } from "../enums/AttributeNames";
-
-const { userId } = SessionGateway.getSession();
+import { shopperAttributes } from "./Shopper";
 
 export class EnduserIdLogRecordProcessor implements LogRecordProcessor {
     forceFlush(): Promise<void> {
@@ -13,7 +10,7 @@ export class EnduserIdLogRecordProcessor implements LogRecordProcessor {
     }
 
     onEmit(logRecord: ReadWriteLogRecord): void {
-        logRecord.setAttribute(AttributeNames.ENDUSER_ID, userId);
+        logRecord.setAttributes(shopperAttributes);
     }
 
     shutdown(): Promise<void> {

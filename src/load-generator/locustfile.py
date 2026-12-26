@@ -8,6 +8,7 @@ import os
 import random
 import uuid
 import logging
+import math
 
 from locust import HttpUser, task, between
 from locust_plugins.users.playwright import PlaywrightUser, pw, PageWithRetry, event
@@ -36,7 +37,7 @@ from openfeature import api
 from openfeature.contrib.provider.ofrep import OFREPProvider
 from openfeature.contrib.hook.opentelemetry import TracingHook
 
-from playwright.async_api import Route, Request
+from playwright.async_api import Route, Request, TimeoutError as PlaywrightTimeoutError
 
 metric_exporter = OTLPMetricExporter()
 meter_provider = MeterProvider(
@@ -250,49 +251,132 @@ class WebsiteUser(HttpUser):
 
 browser_traffic_enabled = os.environ.get("LOCUST_BROWSER_TRAFFIC_ENABLED", "").lower() in ("true", "yes", "on")
 
+VIEWPORT = {"width": 1280, "height": 800}
+
+
+# Session replay records what the DOM and the pointer actually did, so a script that only calls
+# page.click() produces a recording of jump cuts. Shopper moves the pointer along a path, pauses
+# the way a reader does, and scrolls before deciding.
+class Shopper:
+    def __init__(self, page):
+        self.page = page
+        self.x = VIEWPORT["width"] / 2
+        self.y = VIEWPORT["height"] / 2
+
+    async def pause(self, low, high):
+        await self.page.wait_for_timeout(random.uniform(low, high))
+
+    async def move_to(self, x, y, steps=18):
+        start_x, start_y = self.x, self.y
+        for i in range(1, steps + 1):
+            t = i / steps
+            eased = 2 * t * t if t < 0.5 else 1 - (-2 * t + 2) ** 2 / 2
+            drift = math.sin(eased * math.pi) * 14 * (random.random() - 0.5)
+            await self.page.mouse.move(start_x + (x - start_x) * eased + drift, start_y + (y - start_y) * eased + drift)
+            await self.pause(8, 20)
+        self.x, self.y = x, y
+
+    async def move_to_element(self, locator, steps=18):
+        await locator.scroll_into_view_if_needed(timeout=15000)
+        box = await locator.bounding_box()
+        if box:
+            await self.move_to(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps)
+
+    async def click(self, selector, timeout=25000):
+        locator = self.page.locator(selector).first
+        await locator.wait_for(timeout=timeout)
+        await self.move_to_element(locator)
+        await self.pause(200, 700)
+        await locator.click()
+
+    async def read(self, bursts):
+        for _ in range(bursts):
+            await self.page.mouse.wheel(0, random.uniform(220, 600))
+            await self.pause(1200, 3200)
+            await self.move_to(
+                random.uniform(120, VIEWPORT["width"] - 120),
+                random.uniform(160, VIEWPORT["height"] - 160),
+                steps=8,
+            )
+
+    async def open_home(self):
+        # The homepage is not interactive until it hydrates, and a loaded product image is the
+        # best sign of that. A cached image fires no response, so this only waits, never fails.
+        try:
+            async with self.page.expect_response(lambda r: "/images/products/" in r.url, timeout=20000):
+                await self.page.goto("/", wait_until="domcontentloaded")
+        except PlaywrightTimeoutError:
+            pass
+
+    async def choose_product(self, hovers):
+        for product in random.sample(products, hovers):
+            tile = self.page.locator(f'a[href="/product/{product}"]').first
+            if await tile.count():
+                await self.move_to_element(tile, steps=12)
+                await self.pause(900, 2500)
+        await self.click(f'a[href="/product/{random.choice(products)}"]')
+
+    async def add_to_cart(self):
+        await self.open_home()
+        await self.read(2)
+        await self.choose_product(3)
+        await self.page.locator('[data-cy="product-add-to-cart"]').wait_for(timeout=25000)
+        await self.read(2)
+        await self.click('[data-cy="product-add-to-cart"]')
+        await self.pause(1500, 3000)
+
+
 if browser_traffic_enabled:
     class WebsiteBrowserUser(PlaywrightUser):
-        weight = int(os.environ.get("LOCUST_BROWSER_USER_WEIGHT", "1"))
+        # Exactly one: by weight, 5 users at 9:1 can round to no browser at all.
+        fixed_count = 1
         headless = True  # to use a headless browser, without a GUI
 
-        @task
-        @pw
-        async def open_cart_page_and_change_currency(self, page: PageWithRetry):
+        async def journey(self, page, name, steps):
             tracer = trace.get_tracer(__name__)
-            with tracer.start_as_current_span("browser_change_currency", context=Context()):
+            with tracer.start_as_current_span(f"browser_{name}", context=Context()):
                 try:
-                    page.on("console", lambda msg: print(msg.text))
+                    await page.set_viewport_size(VIEWPORT)
                     await page.route('**/*', add_baggage_header)
-                    await page.goto("/cart", wait_until="domcontentloaded")
-                    await page.select_option('[name="currency_code"]', 'CHF')
-                    await page.wait_for_timeout(2000)  # giving the browser time to export the traces
-                    logging.info("Currency changed to CHF")
+                    await steps(Shopper(page))
+                    logging.info(f"Browser journey completed: {name}")
                 except Exception as e:
-                    logging.error(f"Error in change currency task: {str(e)}")
+                    logging.error(f"Error in browser journey {name}: {str(e)}")
+                finally:
+                    # The replay recorder uploads in batches; closing at once loses the last seconds.
+                    await page.wait_for_timeout(3000)
 
-        @task
+        @task(2)
+        @pw
+        async def change_currency(self, page: PageWithRetry):
+            async def steps(shopper):
+                await page.goto("/cart", wait_until="domcontentloaded")
+                await shopper.read(1)
+                await page.select_option('[name="currency_code"]', 'CHF')
+
+            await self.journey(page, "change_currency", steps)
+
+        @task(2)
         @pw
         async def add_product_to_cart(self, page: PageWithRetry):
-            tracer = trace.get_tracer(__name__)
-            with tracer.start_as_current_span("browser_add_to_cart", context=Context()):
-                try:
-                    page.on("console", lambda msg: print(msg.text))
-                    await page.route('**/*', add_baggage_header)
-                    # Wait for Roof Binoculars image to load (awaiting successful XHR response in less than 15 seconds)
-                    async with page.expect_event(
-                        "response",
-                        predicate=lambda r: '/images/products/RoofBinoculars.jpg' in r.url and r.status == 200,
-                        timeout=15000
-                    ):
-                        await page.goto("/", wait_until="domcontentloaded")
-                    await page.click('p:has-text("Roof Binoculars")')
-                    await page.wait_for_load_state("domcontentloaded")
-                    await page.click('button:has-text("Add To Cart")')
-                    await page.wait_for_load_state("domcontentloaded")
-                    await page.wait_for_timeout(2000)  # giving the browser time to export the traces
-                    logging.info("Product added to cart successfully")
-                except Exception as e:
-                    logging.error(f"Error in add to cart task: {str(e)}")
+            await self.journey(page, "add_to_cart", lambda shopper: shopper.add_to_cart())
+
+        @task(6)
+        @pw
+        async def checkout(self, page: PageWithRetry):
+            async def steps(shopper):
+                await shopper.add_to_cart()
+                if random.random() < 0.5:
+                    await shopper.add_to_cart()
+                await shopper.read(2)
+                # Some carts are abandoned, so the funnel has something to show.
+                if random.random() < 0.35:
+                    return
+                await shopper.click('[data-cy="checkout-place-order"]')
+                await page.wait_for_timeout(3000)
+                await shopper.read(1)
+
+            await self.journey(page, "checkout", steps)
 
 async def add_baggage_header(route: Route, request: Request):
     existing_baggage = request.headers.get('baggage', '')

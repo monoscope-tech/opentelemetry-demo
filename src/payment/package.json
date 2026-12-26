@@ -31,7 +31,7 @@
     "pino-opentelemetry-transport": "^5.0.0",
     "simple-card-validator": "1.1.0",
     "uuid": "14.0.3",
-    "@monoscopetech/common": "1.3.2"
+    "@monoscopetech/common": "1.3.4"
   },
   "overrides": {
     "@opentelemetry/core": "3.2.0",

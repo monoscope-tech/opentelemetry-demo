@@ -13,8 +13,8 @@
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",
     "@grpc/grpc-js": "1.14.7",
-    "@monoscopetech/browser": "0.11.6",
-    "@monoscopetech/next": "^1.2.0",
+    "@monoscopetech/browser": "0.13.4",
+    "@monoscopetech/next": "1.3.4",
     "@openfeature/flagd-provider": "0.18.0",
     "@openfeature/flagd-web-provider": "0.8.0",
     "@openfeature/react-sdk": "1.4.1",

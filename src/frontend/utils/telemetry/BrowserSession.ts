@@ -1,15 +1,9 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  createDefaultSessionIdGenerator,
-  createLocalStorageSessionStore,
-  createSessionManager,
-} from '@opentelemetry/browser-sdk/session';
+import type { SessionProvider } from '@opentelemetry/browser-sdk/session';
+import { browserSessionId } from './MonoscopeRUM';
 
-export const sessionManager = createSessionManager({
-  sessionIdGenerator: createDefaultSessionIdGenerator(),
-  sessionStore: createLocalStorageSessionStore(),
-  maxDuration: 4 * 60 * 60,
-  inactivityTimeout: 30 * 60,
-});
+// One session id for spans, logs, API baggage and the Monoscope replay: a replay is only
+// reachable from a session when both carry the same id, and the Monoscope SDK owns its rotation.
+export const sessionManager: SessionProvider = { getSessionId: browserSessionId };

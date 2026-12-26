@@ -42,8 +42,6 @@ const exportUrls = [tracesUrl, logsUrl];
 const batchProcessorConfig = { scheduledDelayMillis: 500 };
 
 const FrontendTracer = async () => {
-  await sessionManager.start();
-
   const documentProvider = createLocationDocumentProvider();
 
   const sdk = startBrowserSdk({

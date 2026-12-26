@@ -6,7 +6,7 @@
 #
 # Apply:
 #   helm upgrade otel-demo open-telemetry/opentelemetry-demo \
-#     --version 0.41.0 --reset-values --values monoscope-k8s/otel-demo-overlay.yaml
+#     --version 0.43.1 --reset-values --values monoscope-k8s/otel-demo-overlay.yaml
 #
 # (--reset-values clears any previous user-supplied values so the bundled
 # collector returns to chart defaults plus only what's added here.)
@@ -21,7 +21,7 @@
 # `helm show values open-telemetry/opentelemetry-demo --version <v>`
 # whenever the pinned version changes.
 #
-# Currently written for: chart 0.41.0 (app version 3.0.0).
+# Currently written for: chart 0.43.1 (app version 3.2.0). Its exporter names are the same as 0.41.0's.
 
 # Prometheus: the chart caps server memory at 400Mi, but with 7d retention +
 # exemplar-storage (exemplars stream in from the spanmetrics connector) the TSDB
@@ -40,15 +40,10 @@ prometheus:
       limits:
         memory: 1536Mi
 
-# The 3.0.0 line adds three LLM-backed services. `agent` requires an
-# OPENAI_API_KEY, `chatbot` is a Gradio front end for it, and `mcp` serves it
-# tools — none of which we hold credentials for, so all three would crash-loop
-# and emit nothing but startup failures. That is not "realistic demo errors",
-# it is three broken pods burning memory on nodes already sitting at 56-64%.
-# Re-enable them (and add the key) if the demo ever wants the GenAI story.
+# `agent` answers from its recorded replies (USE_VCR, the chart default), so it needs no model key.
+# The load generator talks to it directly. `mcp` stays off because the agent calls its tools
+# itself unless MCP_ENABLED is set, and `chatbot` is a UI nobody in the cluster opens.
 components:
-  agent:
-    enabled: false
   chatbot:
     enabled: false
   mcp:
@@ -64,7 +59,7 @@ components:
   # Apply BOTH files; helm merges multiple -f values in order:
   #
   #   helm upgrade otel-demo open-telemetry/opentelemetry-demo \
-  #     --version 0.41.0 --reset-values \
+  #     --version 0.43.1 --reset-values \
   #     -f monoscope-k8s/otel-demo-overlay.yaml \
   #     -f monoscope-k8s/otel-demo-images.yaml
   #
@@ -108,7 +103,7 @@ opentelemetry-collector:
         # chart updates its defaults, this list must be re-synced (check
         # `helm show values open-telemetry/opentelemetry-demo --version <v>`).
         #
-        # Names below are the 0.41.0 spellings — see the version warning at the
+        # Names below are the 0.43.1 spellings — see the version warning at the
         # top of this file before changing the pinned chart version.
         #
         # The `profiles` pipeline that 0.41.0 adds is deliberately NOT listed:
@@ -129,5 +124,10 @@ opentelemetry-collector:
         # values-agent.yaml). Uninstrumented services (frontend, flagd,
         # image-provider, databases, …) emit no OTLP logs, so they keep flowing
         # via filelog only — no duplication.
+        #
+        # The chart's file_log/valkey receiver is left out: this collector is one pod, so it
+        # would only see valkey's log file when both land on the same node. The agent's
+        # filelog runs on every node and already collects it.
         logs:
+          receivers: [otlp, postgresql/events]
           exporters: [opensearch, debug, otlp/monoscope-agent]
