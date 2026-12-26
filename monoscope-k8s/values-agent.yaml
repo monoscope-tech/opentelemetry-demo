@@ -1,3 +1,5 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
 mode: daemonset
 
 # Daemonset mode skips a ClusterIP Service by default (each node runs its own
@@ -27,11 +29,11 @@ presets:
     enabled: true
   kubeletMetrics:
     enabled: true
+  # Provides RBAC + a rich metadata extractor (workload kinds, container.image.*, k8s.cluster.uid,
+  # service.* from annotations). Pipelines reference it as `k8sattributes` (the chart still uses the
+  # deprecated alias internally - known chart noise, harmless).
   kubernetesAttributes:
-    enabled: true          # Provides RBAC + a rich metadata extractor (workload kinds,
-                           # container.image.*, k8s.cluster.uid, service.* from annotations).
-                           # Pipelines reference it as `k8sattributes` (the chart still uses
-                           # the deprecated alias internally — known chart noise, harmless).
+    enabled: true
 
 extraEnvs:
   - name: MONOSCOPE_API_KEY

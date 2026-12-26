@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
 # Prints the demo's feature flags with one failure on at a time, on a clock: each problem below
 # runs for 25 minutes, then the shop is healthy until the next one starts two hours after it.
 # flagd itself evaluates the schedule, so nothing has to run in the cluster to flip flags.

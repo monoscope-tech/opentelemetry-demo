@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
 # Check values-agent.yaml's filelog exclude list against what the demo actually emits.
 #
 # The list is wrong in both directions and both are silent: a service that starts
