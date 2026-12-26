@@ -1,3 +1,5 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
 # Example of the generated, gitignored `otel-demo-images.yaml`.
 #
 # Copy to `otel-demo-images.yaml` and fill in by hand.

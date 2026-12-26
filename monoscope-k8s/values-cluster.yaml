@@ -1,3 +1,5 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
 mode: deployment
 # Must stay 1 — k8s_events and k8s_cluster don't leader-elect, so >1 replica
 # produces duplicate events and cluster metrics.
