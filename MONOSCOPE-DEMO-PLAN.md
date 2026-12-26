@@ -777,32 +777,36 @@ is worthwhile but is content work, not a test of the feature, and the feature is
 
 ## 11. Deployed state, and how to change it
 
-Cluster runs helm release `otel-demo` at chart **0.41.0** (app 3.0.0), revision 23.
+Helm release `otel-demo` runs chart **0.43.1** (app 3.2.0). `frontend`, `load-generator`,
+`payment` and `quote` come from this fork (`ghcr.io/monoscope-tech/demo:<sha>-<service>`);
+everything else is upstream's `3.2.0` image. `helm get values otel-demo` shows the live tags.
 
-| component | image |
-|---|---|
-| frontend | `ghcr.io/monoscope-tech/demo:deb441b-frontend` (fork: RUM + payload capture) |
-| load-generator | `ghcr.io/monoscope-tech/demo:0d0f95d-load-generator` (fork: browser journeys) |
-| everything else | `ghcr.io/open-telemetry/demo:3.0.0-*` (upstream) |
-
-To ship a change to either fork-built service:
+The API port (6443) is firewalled. Reach it through SSH and point the kubeconfig at the tunnel:
 
 ```sh
-# 1. build (amd64, manual dispatch, tag defaults to the short sha)
+ssh -fN -L 127.0.0.1:16443:127.0.0.1:6443 ubuntu@51.210.5.40   # server: https://127.0.0.1:16443
+```
+
+To ship a change to a fork-built service:
+
+```sh
+# 1. build amd64 images tagged with the short sha: the workflow, or docker build locally
 gh workflow run monoscope-build-images.yml \
   -R monoscope-tech/opentelemetry-demo --ref main -f services=frontend
 
-# 2. point the values file at the new tag
-#    monoscope-k8s/otel-demo-images.yaml  (gitignored)
+# 2. point monoscope-k8s/otel-demo-images.yaml (gitignored) at the new tag
 
-# 3. apply BOTH values files together
+# 3. note the current revision (`helm history otel-demo`), then apply BOTH values files
 helm upgrade otel-demo open-telemetry/opentelemetry-demo \
-  --version 0.41.0 --reset-values \
+  --version 0.43.1 --reset-values \
   -f monoscope-k8s/otel-demo-overlay.yaml \
   -f monoscope-k8s/otel-demo-images.yaml
 ```
 
-Rollback to the pre-upgrade state: `helm rollback otel-demo 18`.
+Roll back with `helm rollback otel-demo <revision>`. Revision 41 is the last one on chart 0.41.0.
+
+The amd64 load generator hangs while starting Chromium under emulation on an arm64 Mac. Build it
+natively to test it there.
 
 ### Two traps that cost real time here
 

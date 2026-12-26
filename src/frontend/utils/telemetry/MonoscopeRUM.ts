@@ -27,7 +27,7 @@ const SESSION_KEY = 'monoscope-session-id';
 const ACTIVITY_KEY = 'monoscope-last-activity';
 const SESSION_TIMEOUT_MS = 30 * 60 * 1000;
 
-let instance: unknown = null;
+let instance: { getSessionId(): string; setUser(u: Record<string, string>): void } | null = null;
 
 /**
  * The id every signal for this browser session must agree on.
@@ -42,10 +42,11 @@ let instance: unknown = null;
  * this returned a placeholder until then, the first spans of every page load
  * would land on a different session from the recording.
  *
- * Rotation mirrors the SDK exactly (30 minutes idle, tab-scoped) so the two
- * never disagree about when a session ends.
+ * Once the SDK runs it decides when a session ends, so its id is the answer; it does not
+ * re-read sessionStorage, and rotating here too would split the session from its recording.
  */
 export function browserSessionId(): string {
+  if (instance) return instance.getSessionId();
   if (typeof window === 'undefined') return SessionGateway.getSession().userId;
   try {
     const stored = sessionStorage.getItem(SESSION_KEY);
@@ -100,13 +101,13 @@ export async function initMonoscope(): Promise<unknown> {
   const { userId } = SessionGateway.getSession();
   // The demo's only notion of a person is the uuid it keeps in localStorage,
   // so it is both the user id and the closest thing to a name we can offer.
-  (instance as { setUser: (u: Record<string, string>) => void }).setUser({
+  instance.setUser({
     id: userId,
     full_name: `Demo shopper ${userId.slice(0, 8)}`,
   });
 
   if (
-    (instance as { getSessionId?: () => string }).getSessionId?.() !== sessionId &&
+    instance.getSessionId() !== sessionId &&
     typeof console !== 'undefined'
   ) {
     // Loud on purpose: if this ever fires, replays are being written under an
