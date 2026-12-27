@@ -10,14 +10,16 @@ import argparse
 import asyncio
 import json
 import os
+import time
 import uuid
 
 import httpx
 from langchain_openai import ChatOpenAI
-from opentelemetry import trace
+from opentelemetry import propagate, trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
+from opentelemetry.sdk.trace.export import ConsoleSpanExporter, SimpleSpanProcessor, SpanExportResult
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic import BaseModel
 
 JUDGE = """A shopper wrote to a shop's assistant. Decide whether the assistant's answer meets the expectation.
@@ -40,7 +42,10 @@ class Judgement(BaseModel):
 
 async def ask(client, url, question):
     run = str(uuid.uuid4())
-    res = await client.post(url, json={"message": question, "session_id": run, "user_id": run})
+    # The agent's spans join this trace, which is how the experiment gets its cost.
+    headers = {}
+    propagate.inject(headers)
+    res = await client.post(url, json={"message": question, "session_id": run, "user_id": run}, headers=headers)
     res.raise_for_status()
     messages = res.json()["response"]["messages"]
     tools = [f"{m['name']} returned {m['content']}" for m in messages if m["type"] == "tool"]
@@ -63,37 +68,23 @@ async def main():
         api_key=os.environ["API_KEY"].strip(),
     ).with_structured_output(Judgement)
 
-    # Every answer is in before anything is reported, so an agent that fails leaves no half-run behind.
-    results = []
-    async with httpx.AsyncClient(timeout=120) as client:
-        for case in dataset["cases"]:
-            answer, tools = await ask(client, args.agent, case["inputs"])
-            verdict = await judge.ainvoke(
-                JUDGE.format(question=case["inputs"], tools=tools, answer=answer, expected=case["expected_output"])
-            )
-            print(f"{'pass' if verdict.met else 'FAIL'}  {case['name']}\n      {answer}\n      {verdict.reason}")
-            results.append((case, answer, verdict))
-
-    exporter = (
-        ConsoleSpanExporter()
-        if args.dry_run
-        else OTLPSpanExporter(endpoint=f"{os.environ['TRACELOOP_BASE_URL']}/v1/traces")
-    )
+    # Held back until every answer is in, so an agent that fails leaves no half-run behind.
+    spans = InMemorySpanExporter()
     provider = TracerProvider()
-    provider.add_span_processor(BatchSpanProcessor(exporter))
+    provider.add_span_processor(SimpleSpanProcessor(spans))
     tracer = provider.get_tracer("experiment")
+    passed, total = 0, len(dataset["cases"])
     with tracer.start_as_current_span("experiment") as run:
-        run.set_attributes(
-            {
-                "gen_ai.operation.name": "experiment",
-                "name": args.name,
-                "dataset_name": dataset["name"],
-                "n_cases": len(results),
-                "assertion_pass_rate": sum(v.met for _, _, v in results) / len(results),
-            }
-        )
-        for case, answer, verdict in results:
-            with tracer.start_as_current_span("case") as span:
+        async with httpx.AsyncClient(timeout=120) as client:
+            for case in dataset["cases"]:
+                with tracer.start_as_current_span("case", end_on_exit=False) as span:
+                    answer, tools = await ask(client, args.agent, case["inputs"])
+                answered = time.time_ns()
+                verdict = await judge.ainvoke(
+                    JUDGE.format(question=case["inputs"], tools=tools, answer=answer, expected=case["expected_output"])
+                )
+                passed += verdict.met
+                print(f"{'pass' if verdict.met else 'FAIL'}  {case['name']}\n      {answer}\n      {verdict.reason}")
                 span.set_attributes(
                     {
                         "case_name": case["name"],
@@ -105,8 +96,27 @@ async def main():
                         ),
                     }
                 )
-    provider.shutdown()
-    print(f"{sum(v.met for _, _, v in results)} of {len(results)} passed")
+                span.end(answered)  # the agent's time, without the judge's
+        run.set_attributes(
+            {
+                "gen_ai.operation.name": "experiment",
+                "name": args.name,
+                "dataset_name": dataset["name"],
+                "n_cases": total,
+                "assertion_pass_rate": passed / total,
+            }
+        )
+
+    exporter = (
+        ConsoleSpanExporter()
+        if args.dry_run
+        else OTLPSpanExporter(endpoint=f"{os.environ['TRACELOOP_BASE_URL']}/v1/traces")
+    )
+    result = exporter.export(spans.get_finished_spans())
+    exporter.shutdown()
+    if result is not SpanExportResult.SUCCESS:
+        raise SystemExit("The results could not be sent.")
+    print(f"{passed} of {total} passed")
 
 
 if __name__ == "__main__":
