@@ -226,15 +226,15 @@ host, call it from another container or adjust Compose port publishing for local
 ## Experiments
 
 `experiment.py` asks a running agent every question in a dataset, has the model judge each answer
-against what was expected, and sends the results as one experiment trace. It is in the image, so
-download the dataset from Monoscope (*LLM & Agents*, *Datasets*, *Download JSON*) and run it beside
-the agent:
+against what was expected, and sends the results as one experiment trace. It is in the image:
+download the dataset from Monoscope (*LLM & Agents*, *Datasets*, *Download JSON*), then run it with
+the agent's environment.
 
 ```sh
-kubectl exec -i deploy/agent -- sh -c 'cat > /tmp/dataset.json' < dataset.json
-kubectl exec deploy/agent -- python experiment.py /tmp/dataset.json "prompt v3"
+python experiment.py dataset.json "prompt v3" --agent http://agent:8010/prompt
 ```
 
+In a cluster, use a pod of its own: it needs about 200Mi, which the agent's memory limit does not leave.
 `--dry-run` prints the trace instead of sending it. The questions count towards
 `LLM_DAILY_CALL_LIMIT`, and a failed one stops the run before anything is sent.
 
