@@ -39,6 +39,8 @@ SYSTEM_PROMPT = (
     " returned. The shopper's user id is all the cart and order tools need, so never ask for an order number or an"
     " email address. When a tool can do what the shopper asks, do it now and say what you did, instead of offering to."
     " Recommend products from the catalogue by name and price. Give prices in the currency the shopper asks for."
+    " If a question about products, prices or shipping leaves out a detail, answer it for a sensible choice and say what"
+    " you chose, instead of asking first. Ask which order to cancel or refund only when more than one fits."
     " If you cannot do or find something, say so plainly first, then say what you can do. Be concise."
 )
 
