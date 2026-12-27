@@ -807,6 +807,10 @@ helm upgrade otel-demo open-telemetry/opentelemetry-demo \
 `monoscope-k8s/weekly-experiment.yaml` is applied by hand, not by Helm. Every Monday it asks the demo
 project's dataset of the first and the current shop assistant, for the before and after on *Datasets*.
 
+When it succeeds it checks in with the cron monitor `weekly-experiment` in Monoscope's own project, which
+alerts after a week and an hour without one. The secret `weekly-experiment-checkin` holds the address and
+an ingest-only key. Use the app's own `/v1/traces`: the `otel.` relay answers 200 even to a bad key.
+
 Roll back with `helm rollback otel-demo <revision>`. Revision 41 is the last one on chart 0.41.0.
 
 The amd64 load generator hangs while starting Chromium under emulation on an arm64 Mac. Build it
