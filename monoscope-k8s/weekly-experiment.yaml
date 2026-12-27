@@ -6,6 +6,10 @@
 #   kubectl apply -f monoscope-k8s/weekly-experiment.yaml
 #   kubectl create job experiment-now --from=cronjob/weekly-experiment   # run it now
 #
+# It ends with a check-in to the cron monitor "weekly-experiment" in Monoscope's own project, which
+# alerts when a week passes without one: nobody is notified from the public demo project. The key is an
+# ingest-only key of that project, in the secret "weekly-experiment-checkin".
+#
 # 09:00 UTC is between the scheduled failures (schedule-failures.sh), which would cost it answers.
 # Use the image that is deployed as the agent, or a later one, for the container.
 apiVersion: batch/v1
@@ -58,13 +62,15 @@ spec:
             - name: experiment
               image: ghcr.io/monoscope-tech/demo:29ba265a-agent
               env: *env
+              envFrom:
+                - secretRef: {name: weekly-experiment-checkin}
               command:
                 - sh
                 - -ec
                 - |
                   dataset=https://app.monoscope.tech/p/00000000-0000-0000-0000-000000000000/llm/datasets/Shop%20assistant%20requests/export.json
                   python experiment.py "$dataset" "Before: no order tools"
-                  python experiment.py "$dataset" "After: order tools, new prompt" --agent http://agent:8010/prompt
+                  python experiment.py "$dataset" "After: order tools, new prompt" --agent http://agent:8010/prompt --checkin weekly-experiment
               resources:
                 requests: {memory: 200Mi}
                 limits: {memory: 500Mi}
