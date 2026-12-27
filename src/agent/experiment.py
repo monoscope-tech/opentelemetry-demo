@@ -52,20 +52,11 @@ async def ask(client, url, question):
     return messages[-1]["content"], tools
 
 
-def checkin(slug, now):
-    """The span a Monoscope cron monitor waits for, as OTLP JSON."""
-    attributes = {"monitor.slug": slug, "monitor.status": "ok"}
-    span = {
-        "traceId": uuid.uuid4().hex,
-        "spanId": uuid.uuid4().hex[:16],
-        "name": "cron.checkin",
-        "kind": 1,
-        "startTimeUnixNano": str(now),
-        "endTimeUnixNano": str(now),
-        "attributes": [{"key": k, "value": {"stringValue": v}} for k, v in attributes.items()],
-    }
-    service = {"key": "service.name", "value": {"stringValue": slug}}
-    return {"resourceSpans": [{"resource": {"attributes": [service]}, "scopeSpans": [{"spans": [span]}]}]}
+def send(exporter, spans):
+    result = exporter.export(spans.get_finished_spans())
+    exporter.shutdown()
+    if result is not SpanExportResult.SUCCESS:
+        raise SystemExit("The results could not be sent.")
 
 
 async def main():
@@ -132,21 +123,21 @@ async def main():
         if args.dry_run
         else OTLPSpanExporter(endpoint=f"{os.environ['TRACELOOP_BASE_URL']}/v1/traces")
     )
-    result = exporter.export(spans.get_finished_spans())
-    exporter.shutdown()
-    if result is not SpanExportResult.SUCCESS:
-        raise SystemExit("The results could not be sent.")
+    send(exporter, spans)
     print(f"{passed} of {total} passed")
 
     if args.checkin and not args.dry_run:
         # To the project that is watched for alerts, which is not the one that shows the runs.
-        res = httpx.post(
-            os.environ["CHECKIN_ENDPOINT"],
-            headers={"x-api-key": os.environ["CHECKIN_API_KEY"].strip()},
-            json=checkin(args.checkin, time.time_ns()),
-            timeout=30,
+        spans.clear()
+        attributes = {"monitor.slug": args.checkin, "monitor.status": "ok"}
+        tracer.start_span("cron.checkin", attributes=attributes).end()
+        send(
+            OTLPSpanExporter(
+                endpoint=os.environ["CHECKIN_ENDPOINT"],
+                headers={"x-api-key": os.environ["CHECKIN_API_KEY"].strip()},
+            ),
+            spans,
         )
-        res.raise_for_status()
 
 
 if __name__ == "__main__":
