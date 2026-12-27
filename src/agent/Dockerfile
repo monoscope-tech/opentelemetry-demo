@@ -17,7 +17,7 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 
 COPY src/agent/src src
 COPY src/shared/tools.py src/agents
-COPY src/agent/run.py .
+COPY src/agent/run.py src/agent/experiment.py ./
 
 ARG AGENT_PORT=8010
 EXPOSE ${AGENT_PORT}
