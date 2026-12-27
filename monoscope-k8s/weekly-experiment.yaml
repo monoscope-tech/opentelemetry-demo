@@ -60,7 +60,7 @@ spec:
                 limits: {memory: 500Mi}
           containers:
             - name: experiment
-              image: ghcr.io/monoscope-tech/demo:479e5bcb-agent
+              image: ghcr.io/monoscope-tech/demo:6925911b-agent
               env: *env
               envFrom:
                 - secretRef: {name: weekly-experiment-checkin}
