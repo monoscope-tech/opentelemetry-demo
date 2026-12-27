@@ -193,22 +193,31 @@ async def get_recommendations(product_id: str):
 
 @count_tool_call
 async def get_shipping_quote(items, currency_code, address):
-    """Get estimated shipping cost for a given address.
-    `items`: list of {productId, quantity} (a single dict is also accepted).
+    """Get estimated shipping cost for a given address. The items need not be in the cart.
+    `items`: list of {productId, quantity} (a single dict is also accepted); list_products gives the ids.
     `currency_code`: ISO 4217 code, e.g. "USD".
-    `address`: {streetAddress, city, state, country, zipCode}.
+    `address`: {streetAddress, city, state, country, zipCode}. Leave empty what is not known; a city is enough.
     """
     url = f"http://{BASE_URL}/api/shipping"
 
+    # The shop fails on a field that is missing or a number.
+    if not isinstance(address, dict):
+        address = {"city": address}
+    address = {
+        field: str(address.get(field) or "")
+        for field in ("streetAddress", "city", "state", "country", "zipCode")
+    }
     if isinstance(items, dict):
         items = [items]
+    if not items:
+        return "Error fetching shipping quote: name at least one product, from list_products"
 
     normalised_items = []
     for it in items:
         if not isinstance(it, dict):
             return f"Error fetching shipping quote: invalid item {it!r}"
         product_id = it.get("productId") or it.get("product_id")
-        quantity = it.get("quantity", 1)
+        quantity = int(it.get("quantity") or 1)
         if not product_id:
             return "Error fetching shipping quote: each item must include productId"
         normalised_items.append({"productId": product_id, "quantity": quantity})

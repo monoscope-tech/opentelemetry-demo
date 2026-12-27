@@ -1,0 +1,70 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+# Every Monday, asks the demo project's dataset of the first shop assistant and then of the current
+# one, so its Datasets page always has a recent before and after. Runs leave that page after 30 days.
+#
+#   kubectl apply -f monoscope-k8s/weekly-experiment.yaml
+#   kubectl create job experiment-now --from=cronjob/weekly-experiment   # run it now
+#
+# 09:00 UTC is between the scheduled failures (schedule-failures.sh), which would cost it answers.
+# Use the image that is deployed as the agent, or a later one, for the container.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: weekly-experiment
+spec:
+  schedule: "0 9 * * 1"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        spec:
+          restartPolicy: Never
+          initContainers:
+            # The assistant from before it had order tools, there only while the job runs.
+            - name: first-assistant
+              image: ghcr.io/monoscope-tech/demo:9bc4853-agent
+              restartPolicy: Always
+              env: &env
+                - {name: OTEL_SERVICE_NAME, value: agent}
+                - {name: OTEL_RESOURCE_ATTRIBUTES, value: "service.version=3.2.0,service.criticality=low"}
+                - {name: TRACELOOP_BASE_URL, value: "http://otel-collector:4318"}
+                - {name: AGENT_PORT, value: "8010"}
+                - {name: APPLICATION_ENDPOINT, value: "frontend:8080"}
+                - {name: FLAGD_HOST, value: flagd}
+                - {name: FLAGD_PORT, value: "8013"}
+                - {name: LLM_BASE_URL, value: "https://api.openai.com/v1"}
+                - {name: LLM_MODEL, value: gpt-5.4-nano}
+                - {name: LLM_MAX_OUTPUT_TOKENS, value: "600"}
+                - {name: LLM_DAILY_CALL_LIMIT, value: "200"}
+                - name: API_KEY
+                  valueFrom:
+                    secretKeyRef: {name: agent-llm, key: api-key}
+                - {name: OPENAI_API_KEY, value: $(API_KEY)}
+              startupProbe:
+                tcpSocket: {port: 8010}
+                periodSeconds: 2
+                failureThreshold: 60
+              resources:
+                requests: {memory: 300Mi}
+                limits: {memory: 500Mi}
+          containers:
+            - name: experiment
+              image: ghcr.io/monoscope-tech/demo:REPLACE-agent
+              env: *env
+              command:
+                - sh
+                - -ec
+                - |
+                  dataset=https://app.monoscope.tech/p/00000000-0000-0000-0000-000000000000/llm/datasets/Shop%20assistant%20requests/export.json
+                  python experiment.py "$dataset" "Before: no order tools"
+                  python experiment.py "$dataset" "After: order tools, new prompt" --agent http://agent:8010/prompt
+              resources:
+                requests: {memory: 200Mi}
+                limits: {memory: 500Mi}

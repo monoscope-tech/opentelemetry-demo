@@ -54,14 +54,17 @@ async def ask(client, url, question):
 
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dataset", help="JSON file with a name and cases")
+    parser.add_argument("dataset", help="JSON with a name and cases: a file or an https address")
     parser.add_argument("name", help="name of this run")
     parser.add_argument("--agent", default=f"http://localhost:{os.getenv('AGENT_PORT', '8010')}/prompt")
     parser.add_argument("--dry-run", action="store_true", help="print the spans instead of sending them")
     args = parser.parse_args()
 
-    with open(args.dataset, encoding="utf-8") as f:
-        dataset = json.load(f)
+    if args.dataset.startswith("https://"):
+        dataset = httpx.get(args.dataset, timeout=30).raise_for_status().json()
+    else:
+        with open(args.dataset, encoding="utf-8") as f:
+            dataset = json.load(f)
     judge = ChatOpenAI(
         model=os.environ["LLM_MODEL"],
         base_url=os.environ["LLM_BASE_URL"],
