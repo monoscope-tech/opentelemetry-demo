@@ -121,8 +121,8 @@ MCP_PORT=8011
 When `MCP_ENABLED` is `False`, the agent uses built-in tools from `src/shared/tools.py`:
 
 - `get_ads(category)` - fetches promotional ads.
-- `list_products()` - lists available products.
-- `get_product(product_id)` - gets product details.
+- `list_products(currency_code)` - lists available products.
+- `get_product(product_id, currency_code)` - gets product details.
 - `add_to_cart(user_id, product_id, quantity)` - adds an item to a user's cart.
 - `get_cart(user_id)` - retrieves a user's cart.
 - `empty_cart(user_id)` - empties a user's cart.
@@ -133,6 +133,14 @@ When `MCP_ENABLED` is `False`, the agent uses built-in tools from `src/shared/to
 
 These tools call the frontend API through `APPLICATION_ENDPOINT`.
 
+The order tools in `src/agents/orders.py` are the agent's own, in both modes. The shop keeps no
+order history per shopper, so every shopper has the same three sample orders:
+
+- `get_orders(user_id)` - lists the shopper's orders with their payments.
+- `cancel_order(user_id, order_id)` - cancels an order that has not shipped.
+- `request_refund(user_id, order_id, reason)` - refunds a delivered order.
+- `contact_support(user_id, summary)` - opens a ticket for a person to answer.
+
 ## MCP Tool Mode
 
 When `MCP_ENABLED=True`, the service connects to:
@@ -142,7 +150,7 @@ http://${MCP_ENDPOINT}:${MCP_PORT}/mcp
 ```
 
 Tools are loaded dynamically using `langchain.mcp.MCPAdapter`.
- In this mode, the built-in tools are not used.
+ In this mode, only the order tools are built in.
 
 ## Observability
 
@@ -215,6 +223,21 @@ If running through Docker Compose and the `8080` port is not published to the
 host, call it from another container or adjust Compose port publishing for local
  testing.
 
+## Experiments
+
+`experiment.py` asks a running agent every question in a dataset, has the model judge each answer
+against what was expected, and sends the results as one experiment trace. It is in the image:
+download the dataset from Monoscope (*LLM & Agents*, *Datasets*, *Download JSON*), then run it with
+the agent's environment.
+
+```sh
+python experiment.py dataset.json "prompt v3" --agent http://agent:8010/prompt
+```
+
+In a cluster, use a pod of its own: it needs about 200Mi, which the agent's memory limit does not leave.
+`--dry-run` prints the trace instead of sending it. The questions count towards
+`LLM_DAILY_CALL_LIMIT`, and a failed one stops the run before anything is sent.
+
 ## VCR Fixtures
 
 The `fixtures/vcr_cassettes` directory is used when `USE_VCR=True`. Cassette
@@ -248,11 +271,14 @@ src/agent/
 |-- requirements.txt
 |-- requirements.in
 |-- run.py
+|-- experiment.py         # Runs a dataset against the agent and reports the scores
+|-- tests/
 |-- fixtures/
 |   `-- vcr_cassettes/*_cassette.yaml
 `-- src/
     `-- agents/
         |-- agents.py       # FastAPI app and LangChain agent orchestration
+        |-- orders.py       # Sample orders and the tools that change them
         |-- llm.py          # OpenAI-compatible LLM wrapper and VCR integration
         `--patch_vcr.py    # VCR helper integration
 ```

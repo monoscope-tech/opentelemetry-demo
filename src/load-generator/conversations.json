@@ -8,10 +8,10 @@
     ["How much would shipping be for one telescope to Berlin, Germany?", "And to Toronto, Canada?"],
     ["Do you have a book about comets?", "Is there anything else for reading about space?"],
     ["Can I pay in Japanese yen?", "How much is the Starsense Explorer telescope in yen?"],
-    ["Where is my order? I ordered a telescope two weeks ago.", "I already told you, I don't have an order number. The email never came.", "This is useless. Can I talk to a person?"],
-    ["I want a refund. The binoculars arrived broken.", "That doesn't answer my question. How do I get my money back?", "I've asked this three times now. Forget it, I'm disputing the charge."],
-    ["Your site charged me twice for the same order.", "No, I don't want to buy anything else. I want to know why I was charged twice.", "Unbelievable. You're not helping at all."],
+    ["Where is my order? I ordered a telescope two weeks ago.", "I never got the confirmation email, so I don't have an order number. When will it arrive?", "Good, thanks."],
+    ["I want a refund. The binoculars arrived broken.", "How long until the money is back on my card?", "Thank you."],
+    ["Your site charged me twice for the same order.", "So will I get the second amount back?", "OK, thanks for checking."],
     ["Will the Starsense Explorer fit in a car boot?", "You didn't answer. What are its dimensions?", "So you don't know. That's frustrating."],
     ["I have a 20% discount code, STARGAZER20. Can you apply it to my cart?", "It was in your newsletter yesterday, so it should work.", "Fine, I'll shop somewhere else."],
-    ["Cancel my last order please.", "The one from this morning. You must be able to see it.", "Why can't you just cancel it?"]
+    ["Cancel my last order please.", "The one from this morning.", "Thanks. Is the money on its way back?"]
 ]

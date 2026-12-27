@@ -35,6 +35,16 @@ def count_tool_call(func):
     return wrapper
 
 
+def _amount(money):
+    """Writes out an amount given in units and nanos, which models misread."""
+    return f"{int(money.get('units') or 0) + (money.get('nanos') or 0) / 1e9:.2f} {money['currencyCode']}"
+
+
+def _with_price(product):
+    price = product.pop("priceUsd")
+    return {**product, "price": _amount(price)}
+
+
 @count_tool_call
 async def get_ads(category: str):
     """Fetch promotional ads for Astronomy Shop homepage.
@@ -52,7 +62,7 @@ async def get_ads(category: str):
 
 @count_tool_call
 async def add_to_cart(user_id: str, product_id: str, quantity: int = 1):
-    """Add a product (product_id) to the shopping cart for a user (user_id)."""
+    """Add a product (product_id, from list_products) to the shopping cart for a user (user_id)."""
     url = f"http://{BASE_URL}/api/cart"
     data = {
         "item": {
@@ -100,29 +110,31 @@ async def empty_cart(user_id: str):
 
 
 @count_tool_call
-async def list_products():
-    """List all products available in the Astronomy Shop."""
+async def list_products(currency_code: str = "USD"):
+    """List all products available in the Astronomy Shop.
+    `currency_code`: ISO 4217 code to give the prices in."""
     url = f"http://{BASE_URL}/api/products"
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-            res = await client.get(url)
+            res = await client.get(url, params={"currencyCode": currency_code})
             res.raise_for_status()
-            return res.json()
+            return [_with_price(p) for p in res.json()]
     except Exception as e:
         return f"Error while fetching product list: {e}"
 
 
 @count_tool_call
-async def get_product(product_id: str):
-    """Get detailed information about a product using its ID."""
+async def get_product(product_id: str, currency_code: str = "USD"):
+    """Get detailed information about a product using its ID, which list_products gives.
+    `currency_code`: ISO 4217 code to give the price in."""
     url = f"http://{BASE_URL}/api/products/{product_id}"
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-            res = await client.get(url)
+            res = await client.get(url, params={"currencyCode": currency_code})
             res.raise_for_status()
-            return res.json()
+            return _with_price(res.json())
     except Exception as e:
-        return f"Error while fetching product {product_id}: {e}"
+        return f"Error while fetching product {product_id}: {e}. list_products gives the ids."
 
 
 @count_tool_call
@@ -212,6 +224,6 @@ async def get_shipping_quote(items, currency_code, address):
             if not res.is_success:
                 body = res.text.strip() or "<empty body>"
                 return f"Shipping quote failed with HTTP {res.status_code}: {body}. "
-            return res.json()
+            return {"cost": _amount(res.json())}
     except Exception as e:
         return f"Error fetching shipping quote: {e}"
