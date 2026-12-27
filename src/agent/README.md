@@ -227,8 +227,9 @@ host, call it from another container or adjust Compose port publishing for local
 
 `experiment.py` asks a running agent every question in a dataset, has the model judge each answer
 against what was expected, and sends the results as one experiment trace. It is in the image:
-download the dataset from Monoscope (*LLM & Agents*, *Datasets*, *Download JSON*), then run it with
-the agent's environment.
+take the dataset from Monoscope (*LLM & Agents*, *Datasets*, *Download JSON*), as a file or by its
+address, then run it with the agent's environment. `monoscope-k8s/weekly-experiment.yaml` does this
+for the public demo every Monday.
 
 ```sh
 python experiment.py dataset.json "prompt v3" --agent http://agent:8010/prompt

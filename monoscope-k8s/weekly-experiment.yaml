@@ -56,7 +56,7 @@ spec:
                 limits: {memory: 500Mi}
           containers:
             - name: experiment
-              image: ghcr.io/monoscope-tech/demo:REPLACE-agent
+              image: ghcr.io/monoscope-tech/demo:29ba265a-agent
               env: *env
               command:
                 - sh
