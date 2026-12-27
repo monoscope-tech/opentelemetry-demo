@@ -52,11 +52,28 @@ async def ask(client, url, question):
     return messages[-1]["content"], tools
 
 
+def checkin(slug, now):
+    """The span a Monoscope cron monitor waits for, as OTLP JSON."""
+    attributes = {"monitor.slug": slug, "monitor.status": "ok"}
+    span = {
+        "traceId": uuid.uuid4().hex,
+        "spanId": uuid.uuid4().hex[:16],
+        "name": "cron.checkin",
+        "kind": 1,
+        "startTimeUnixNano": str(now),
+        "endTimeUnixNano": str(now),
+        "attributes": [{"key": k, "value": {"stringValue": v}} for k, v in attributes.items()],
+    }
+    service = {"key": "service.name", "value": {"stringValue": slug}}
+    return {"resourceSpans": [{"resource": {"attributes": [service]}, "scopeSpans": [{"spans": [span]}]}]}
+
+
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", help="JSON with a name and cases: a file or an https address")
     parser.add_argument("name", help="name of this run")
     parser.add_argument("--agent", default=f"http://localhost:{os.getenv('AGENT_PORT', '8010')}/prompt")
+    parser.add_argument("--checkin", metavar="SLUG", help="tell this cron monitor that the run finished")
     parser.add_argument("--dry-run", action="store_true", help="print the spans instead of sending them")
     args = parser.parse_args()
 
@@ -120,6 +137,16 @@ async def main():
     if result is not SpanExportResult.SUCCESS:
         raise SystemExit("The results could not be sent.")
     print(f"{passed} of {total} passed")
+
+    if args.checkin and not args.dry_run:
+        # To the project that is watched for alerts, which is not the one that shows the runs.
+        res = httpx.post(
+            os.environ["CHECKIN_ENDPOINT"],
+            headers={"x-api-key": os.environ["CHECKIN_API_KEY"].strip()},
+            json=checkin(args.checkin, time.time_ns()),
+            timeout=30,
+        )
+        res.raise_for_status()
 
 
 if __name__ == "__main__":
